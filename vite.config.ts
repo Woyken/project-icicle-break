@@ -5,7 +5,10 @@ export default defineConfig({
   // Relative base so one build works at the Pages root, under /pr-preview/pr-N/, and locally.
   base: "./",
   plugins: [solid()],
-  fmt: {},
+  fmt: {
+    // Bot-managed files keep their own formatting.
+    ignorePatterns: ["renovate.json"],
+  },
   lint: {
     rules: {
       "vite-plus/prefer-vite-plus-imports": "error",
