@@ -6,6 +6,8 @@ not to freeze — played peer-to-peer over WebRTC, hosted on GitHub Pages.
 
 **Live (M0 scaffold):** https://woyken.github.io/project-icicle-break/
 
+Every pull request gets a preview at `https://woyken.github.io/project-icicle-break/pr-preview/pr-<number>/` (also posted as a comment on the PR). Previews are removed automatically when the PR closes.
+
 > **Status:** M0 scaffold is live — landing page with a placeholder PixiJS scene,
 > CI, Pages deploy and PR previews. The game itself starts in M1.
 
