@@ -98,7 +98,7 @@ within 11.
 - **Merge:** sibling clusters merge when the combined group fits within `0.6 ×` the combined pane
   on both axes (hysteresis).
 - Animated transitions over `0.35 s` (ease-out); each pane has its own camera following its cluster
-  centroid, own frost overlay, own teammate indicators, own edge clipping.
+  centroid, own teammate indicators, own edge clipping.
 - Remote penguins never affect a device's camera or pane layout. They are simply rendered when they
   fall inside a pane's view.
 
@@ -130,14 +130,10 @@ Frostbite applies only to penguins immobilized when the party enters an igloo (D
 countdown never applies it. In the boss phase (no next igloo) an active Frostbite lasts the whole
 fight.
 
-Cold feedback (no bars, no inventory HUD): stage thresholds on `heatFrac = heat / maxHeat`:
-`> 0.6` calm · `0.3–0.6` shivering + breath puffs · `0–0.3` strong shiver + blue tint + frost
-speckles · `downed` collapsed · `frozen solid` ice block.
-
-**Screen-edge frost rule (plain version):** frost appears on the screen edges when one of *your
-device's* penguins is cold. In split view, each pane looks only at the local penguins inside that
-pane and uses the coldest one in it. In a single shared view, the screen looks at all local
-penguins on the device and uses the coldest one. Intensity `= clamp((0.6 − heatFrac) / 0.6, 0, 1)`.
+Cold feedback — **only on the penguin model**; no screen-edge, pane or vignette frost effects
+anywhere: stage thresholds on `heatFrac = heat / maxHeat`: `> 0.6` calm · `0.3–0.6` shivering +
+breath puffs · `0–0.3` strong shiver + blue tint + frost speckles · `downed` collapsed ·
+`frozen solid` ice block. Each stage is a distinct sprite/animation state of that penguin.
 
 ### 5.2 Downed, thaw, frozen solid, carry, faint, disconnect
 
@@ -325,7 +321,7 @@ All menus/navigation work with mouse/touch, keyboard (WASD/arrows + Enter/Esc) a
   Solid owns all DOM UI; Pixi owns the playfield canvas only.
 - Layers: ground (seeded tile pattern, snow colour grade, aurora light), decals (footprints),
   shadows, ground items/offers, y-sorted entities (penguins, enemies, boss, fires, shelters, igloo,
-  obstacles), projectiles/FX, weather particles, overlays (pane frost, indicators, arena blizzard
+  obstacles), projectiles/FX, weather particles, overlays (teammate indicators, arena blizzard
   wall).
 - **Placeholder sprites** (M1–M3): generated procedurally at startup with Canvas 2D → Pixi textures:
   pixelated penguin (idle 2 frames, walk 4 frames, shiver frames, downed, ice block, holding
@@ -337,7 +333,7 @@ All menus/navigation work with mouse/touch, keyboard (WASD/arrows + Enter/Esc) a
   aurora pink `#ff7ad9`, firelight `#ffb347` / `#ff7a2f`, warm glow `#ffe08a`, danger/frozen
   `#7fd8ff`, UI ink `#060a1c`.
 - **Weather cues (client-side, from state multipliers):** as the local storm factor rises — more
-  snow particles, faster wind streaks, darker/colder grade, stronger frost vignette; near the
+  snow particles, faster wind streaks, darker/colder colour grade; near the
   igloo — calmer, subtle warm glow and visible smoke; aurora ribbons drift across the sky layer.
 - **Indicators:** per pane, for each teammate in `downed` or `frozenSolid` not visible in that pane
   and not carried: icon pinned to pane edge along the direction, size 20 px (≥ 30 tiles) → 44 px
@@ -380,7 +376,7 @@ src/
               interior,spawning,boss}.ts, selectors.ts
   net/        room.ts (Trystero), protocol.ts, codec.ts, hostSession.ts, guestSession.ts
   render/     PixiStage.ts, iso.ts, cameras.ts (panes/split), sprites/placeholder.ts,
-              weather.ts, indicators.ts, frost.ts, interpolation.ts, palette.ts
+              weather.ts, indicators.ts, interpolation.ts, palette.ts
   input/      keyboard.ts, gamepads.ts, touch.ts, mapping.ts
   audio/      audio.ts, music.ts, sfx.ts
   state/      clientStore.ts (Solid signals bridging net/render → UI)
@@ -422,7 +418,7 @@ and `net/codec` (heavy coverage on heat, frostbite, thaw/carry, offers, exit tim
 |---|---|---|
 | **M0** | Vite+ + Solid 2 scaffold, placeholder game canvas, CI, Pages deploy, PR preview workflow | CI green on a PR; preview URL loads; production URL loads after merge; preview removed after close. |
 | **M1** | Single-device run loop with placeholder art: procedural legs, movement, camera, snowball, Snow Fleas, heat drain + radial storm + cold stages, campfires/shelters, igloo interior (offers, chest, exit timer, collapse), 3 legs, boss, results, lobby start. | Automated sim test plays a full run from seed to `results(victory)` without crashing; heat math unit tests match the formulas; a human completes a run in **8–12 min**. |
-| **M2** | Depth & juice: all 18 items + 4 weapons + 3 set bonuses, Heat Thief + Heat Motes, Shaman, chests, downed/thaw/carry/frostbite, indicators, whirl of weather/FX (aurora, snow, wind, frost, collapse, roar), audio pass 1. | Unit tests for every item effect, set bonus, frostbite, thaw/carry, offers/swap, chest, exit timer; every SFX trigger fires once (event test). |
+| **M2** | Depth & juice: all 18 items + 4 weapons + 3 set bonuses, Heat Thief + Heat Motes, Shaman, chests, downed/thaw/carry/frostbite, indicators, whirl of weather/FX (aurora, snow, wind, collapse, roar), audio pass 1. | Unit tests for every item effect, set bonus, frostbite, thaw/carry, offers/swap, chest, exit timer; every SFX trigger fires once (event test). |
 | **M3** | Multiplayer + mobile: lobby, link + QR, Trystero host/guest, binary snapshots + interpolation, local multi-controller + split view, touch controls (landscape), room cap 6, disconnect/rejoin/kick, host-left, Playwright 2-context smoke. | 2 browser contexts join and finish a leg in CI smoke; manual: 1 phone + 1 PC play a full run; 7th joiner rejected; host-leave modal appears. |
 | **M4** | Balance, performance, playtest fixes, docs; optional Blender sprite-sheet art pass if approved. | 60 fps guest / ≥ 30 fps host on a mid phone; full run 8–12 min with 1 and with 4+ players; no console errors in e2e. |
 | **M5** | Art pass: Blender low-poly models → isometric sprite sheets (8 facings, stepped animation) replacing placeholders; final audio mix. | Visual review by owner; no placeholder sprites left in the main path. |
@@ -431,10 +427,9 @@ and `net/codec` (heavy coverage on heat, frostbite, thaw/carry, offers, exit tim
 
 ## 13. Resolved interpretations (owner, 2026-12-29)
 
-1. **Screen-edge frost (simple version):** frost appears on the screen edges when one of *your
-   device's* penguins is cold. Split view: each pane uses the coldest local penguin inside that
-   pane. Single shared view: the screen uses the coldest local penguin on the device. There is no
-   cross-device or per-player screen effect beyond that.
+1. **Cold visuals:** shown **only on the penguin model** (four stages + collapsed + ice block). There
+   are no screen-edge, pane or vignette frost overlays anywhere; the camera panes simply show the
+   shared weather (snow, wind, colour grade).
 2. **Igloo entry:** no timer. The interior loads the moment all alive/mobile penguins stand at the
    entry. Anyone immobilized at that moment (downed, frozen solid not being carried, disconnected)
    counts as fainted and gets Frostbite for the next leg. A thawed penguin becomes mobile and must
