@@ -19,8 +19,8 @@ jobs:
     # Same-repository PRs only: fork PR tokens are read-only and cannot push gh-pages.
     if: github.event.pull_request.head.repo.full_name == github.repository
     steps:
+      # Needed on close too: the preview removal step commits to gh-pages from this checkout.
       - name: Checkout
-        if: github.event.action != 'closed'
         uses: actions/checkout@v7
       - name: Set up pnpm
         if: github.event.action != 'closed'
