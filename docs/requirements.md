@@ -1,6 +1,6 @@
 # Project Icicle Break — Requirements
 
-Status: **DRAFT — requirement gathering (round 2)**
+Status: **DRAFT — requirement gathering (round 3)**
 Last updated: 2026-12-28
 
 This document is the single place where agreed requirements live. Anything not
@@ -10,142 +10,126 @@ listed under "Settled decisions" is still open.
 
 ## 1. Settled decisions
 
+### Project & delivery
+
 | # | Decision | Notes |
 |---|----------|-------|
-| D1 | The project is a **browser game**. | Working title: Project Icicle Break. |
-| D2 | The GitHub repo is **private**. | `Woyken/project-icicle-break`. |
-| D3 | Shipping is **GitHub Pages**, deployed by **GitHub Actions on merge to `main`**. | Manual dispatch may be added later. |
-| D4 | UI is built with **Solid 2.0** (stable since Aug 2026). | Language: TypeScript. |
-| D5 | **No game server.** Multiplayer traffic is **WebRTC peer-to-peer**. | Library: Trystero (owner's suggestion; confirm in N1). |
-| D6 | One peer is the **match host** and runs the authoritative game logic. | Guests connect to the host. |
-| D7 | The simulation is **Cheetah-like** (fixed-tick, deterministic, rollback-capable in spirit) but **written in-house**, not PurrNet Cheetah itself. | Exact sync model (rollback vs. host-authoritative) is still open — see N3. |
-| D8 | **Up to 6 players** per match. | |
-| D9 | Joining is via a **link with a join id** shared by the host, or a **QR code** of that link. | No account, no matchmaking list. |
-| D10 | Free WebRTC stack, no paid backend. | Trystero uses public relays for signaling only; game traffic is direct P2P. |
+| D1 | Browser game, co-op, working title **Project Icicle Break**. | |
+| D2 | Repo is **public**: `github.com/Woyken/project-icicle-break`, default branch `main`. | Visibility flipped from private to public on owner's request. |
+| D3 | Shipping is **GitHub Pages**, deployed by **GitHub Actions on merge to `main`**. | PR preview deployments wanted; mechanism TBD (R3-14). |
+| D4 | **pnpm**, **latest Node**, **Vite**, TypeScript, **Solid 2.0** UI. | Local: Node 26.15, pnpm 12.31; npm registry: solid-js 2.0.6, @solidjs/vite-plugin 3.0.1, Vite 8.4.6. Earlier project (`find-me-home`) already uses Solid 2 + Vite 8 + TS 7 + oxlint/oxfmt + Vitest 5 + Playwright + Trystero. |
+| D5 | **Mobile is a must** (touch input, responsive UI, performance). | Devices/browsers still open (R3-10). |
+| D6 | **No game server.** Gameplay traffic is WebRTC peer-to-peer via **Trystero** (current 0.27.x). | Public relays only for signaling; no TURN for now — best effort, accepted. |
+| D7 | One device is **match host** and runs the authoritative simulation. Host leaving ends the match. | Join is **lobby-only**; mid-run join not supported. |
+| D8 | **Up to 6 players** per match; join via host-shared **link with join id** or its **QR code**. | Cap enforcement detail open. |
+| D9 | Simulation is **in-house**, Cheetah-inspired, renderer-agnostic TypeScript. **For v0: simplest host-authoritative model, no prediction / no rollback.** | Confirm in R3-13. |
 
-## 2. Game vision (owner's brief, 2026-12-28)
+### Gameplay
 
-- **Theme:** ice-cold, ice-themed. A penguin trying not to get too cold.
-- **Genre:** survivor-like **auto-shooter** (Vampire Survivors family), with an
-  extra survival pressure: the **cold meter** must not run out.
-- **Fantasy / objective:** the penguin needs to find shelter — probably an
-  **igloo**. Exact role of the igloo is still open (G1).
-- **Threats:** enemies that spawn outside the screen; plus the cold itself.
-  **Campfires** are placed around the world as warmth sources.
-- **Base attack:** the penguin bends down, makes a snowball, and throws it.
-  Plain penguin, no gear, to start.
-- **Upgrades:** equipment items that change the penguin and its attacks — e.g.
-  top hat, glove, an icicle-shooting necklace. Items should combine/synergise;
-  the list is to be iterated on.
-- **Togetherness rule:** players may not wander far apart. Each player is
-  pushed against an invisible "wall" at the edge of a shared box; the player
-  near the box edge is no longer in the middle of the screen. Box size may be
-  fixed or scale with player count — to be play-tested.
-- **Camera:** top-down, maybe isometric (not decided).
-- **Style:** low-poly, pixelated, cute but quirky; consistent look across
-  characters, items, effects and UI.
-- **Players:** up to 6, drop-in via host-shared link/QR.
+| # | Decision | Notes |
+|---|----------|-------|
+| D10 | **Cooperative** survival auto-shooter ("survivor-like", Vampire Survivors movement and horde feel). | Shared win; no PvP. |
+| D11 | **Run structure:** party searches an open world for a hidden **igloo** (no UI marker; only environmental clues such as heavier storm). Reaching it restores heat and gives upgrades. The harsh environment eventually breaks the igloo; party treks to the next one. **After igloo 3 a boss appears — that is the end of the prototype content.** | Exact count of igloos before/after boss and search mechanics in R3-1…R3-3. |
+| D12 | **Cold is the only health bar**, one meter per penguin. | Heavier blizzard → faster heat loss. Outside always drains (rate context-dependent); igloo restores heat. |
+| D13 | **Warmth sources:** stationary **campfires** that never burn out, plus **shelters**, plus igloos. Enemies avoid campfires. | Difference between shelters and igloos, regen rates, radii in R3-5. |
+| D14 | **Enemies** only target penguins and **steal heat** when they hit. They start slow, in small numbers, and ramp up with progress. Prototype: **3 enemy types + boss**. Difficulty scaling with player count is postponed. | Types to define (R3-6); spawning rules with per-device cameras in R3-7. |
+| D15 | **Attack:** auto-aim, auto-shoot, player only moves (VS-style). Starting weapon: snowball, with "bend → pack → throw" as animation only, no slowdown. | |
+| D16 | **Upgrades are per penguin.** Items lie on the ground; walking over one enlarges it and shows its description; the player must press a button to pick it up. | Source & ownership rules in R3-8. |
+| D17 | **Equipment slots:** head, neck, hands, body, feet. Items carry a set/type; wearing matching types grants **set bonuses** (e.g. warm scarf + warm sweater → cold resistance). | Set rules & first item list in R3-9. |
+| D18 | **Downed:** at zero heat a penguin goes down and can be thawed (once per run). Next time they freeze solid and need to be **carried by a teammate**; otherwise the penguin respawns/restarts from the last igloo. | Details in R3-4. |
+| D19 | **Camera:** isometric. Local penguins on one device share a camera near their centre; when they move apart the view **smoothly splits** and they can roam further. No leash wall for the prototype. Each remote player has their own camera; remote penguins are simply visible in-world when on screen and are not followed. | Split & indicator details in R3-10/R3-11. |
+| D20 | **Disconnected guest:** their penguin goes downed; if they rejoin before the party leaves the next igloo, they respawn there; otherwise they are kicked. | Confirm in R3-4. |
+| D21 | **Look:** 3D low-poly models with pixelated textures, no screen-space pixel filter; animation may be deliberately jagged/stepped. Cute but quirky, consistent. | Isometric view. Pipeline/assets in R3-12. |
+
+## 2. Game vision (owner's brief, consolidated)
+
+A co-op ice-themed survivor-like. A small party of cute, quirky penguins (up to
+six) wanders a snowy open world looking for a hidden igloo. Everything outside
+is cold: each penguin's heat drains faster as the blizzard intensifies, and
+enemies that touch them steal heat. Stationary campfires, shelters and the
+igloo itself restore warmth, and enemies refuse to enter campfires. The penguin
+auto-aims and auto-throws snowballs (with a little bend-and-pack animation);
+the player only steers. Equipment found along the way — top hat, warm scarf,
+glove, icicle-shooting necklace — changes how the penguin fights and survives,
+with set bonuses for wearing matching gear. When a penguin freezes it goes
+down, can be thawed once, and later must be carried bodily to the next igloo.
+Each igloo is a moment of safety, upgrades and recovery until the weather
+breaks it and the search starts again. After the third igloo, a boss shows up.
 
 ## 3. Working assumptions (to confirm)
 
-- A1. TypeScript everywhere; Vite as bundler/dev server; static build output to Pages.
-- A2. GitHub Pages project URL will be `https://woyken.github.io/project-icicle-break/`, so asset/base paths must be configurable.
-- A3. Desktop browsers first (Chromium/Firefox/Safari); mobile/touch later or never.
-- A4. No user accounts. Players are identified by a display name they type.
-- A5. No persistent backend, database, or analytics in the prototype.
-- A6. Package manager: npm (only because it ships with Node; pnpm is fine too).
+- A1. TypeScript everywhere; Vite; static build to Pages under `/project-icicle-break/`.
+- A2. Rendering: **Three.js** (WebGL, orthographic isometric camera) fits D21; final call in R3-12.
+- A3. Rendering-heavy game runs in a single canvas owned by a game scene, with Solid 2 for lobby/HUD/menus.
+- A4. No user accounts; players type a display name. No backend, database or analytics.
+- A5. Mobile: landscape orientation, touch joystick + one interact button, virtual controls only.
+- A6. No meta-progression persistence in the prototype (localStorage settings/name only).
 
-## 4. Open questions
+## 4. Open questions — round 3
 
-### Gameplay — match & objective
+### World, search & igloos
 
-- **G1. Win condition and the igloo's role.** Pick the shape of a run:
-  - (a) Survive fixed time/waves in an arena; then the igloo opens and everyone must get inside.
-  - (b) Push through a map toward the igloo (group travels as a herd because of the leash).
-  - (c) Build/repair the igloo by collecting snow/ice, then shelter in it.
-  - (d) The igloo is a periodic safe zone (nightfall / blizzard) you return to between waves.
-  - Follow-ups: is winning shared co-op ("all penguins survive") or competitive (best personal score)? Does the run end when the first penguin freezes, or when all do?
-- **G2. Session structure and pacing.** Target length of one run (5 / 10 / 15 / 20 min?), wave/phase structure, difficulty curve, and what happens between runs (back to lobby? instant restart? rematch with same room?).
-- **G3. Cold meter — the core mechanic.** How does it work second to second?
-  - Drains always, or faster when moving / away from fires / during blizzard events?
-  - Restored only by campfires (stand in radius) or also by pickups, killing enemies, entering igloo, or hugging another penguin?
-  - Per-penguin meter or one shared team meter?
-  - Do campfires burn out over time? Can they be refuelled (wood pickups)? Can enemies extinguish them? Can they be lit/relocated?
-  - Does low cold affect stats (slower, weaker) before freezing, or is it binary?
-- **G4. Failure and elimination.** When a penguin freezes: eliminated/spectating until the run ends, downed and revivable by a teammate standing near, respawn at a campfire/igloo after a delay, or run over? Is there a separate HP stat, or is cold the only health? What do enemies actually do to a penguin — damage, knockback, steal warmth, put out fires?
+- **R3-1. World generation and scale.** Handcrafted map, seeded procedural generation, or one fixed map with three fixed igloo spots? Is it one continuous open world with three sequential igloos, or a fresh area per igloo? Roughly how big is the map and how long should the trek between igloos take (e.g. 60–120 s)?
+- **R3-2. How do you find an igloo with no marker?** Which clues exist concretely — storm/snow intensity gradient, wind direction, snow particles, warm glow or smoke when close, campfires strung along the route as breadcrumbs, a compass-like UI? Should the storm get stronger the *wrong* way (guidance by discomfort), or is the igloo simply hidden and findable by sweeping? What is the safety net against a party wandering lost for 10 minutes?
+- **R3-3. Igloo sequence.** What happens on arrival: trigger when the first penguin enters (whole party gets heat/upgrades), or must everyone enter? How are upgrades presented there — items lying on the ground inside/around the igloo, one choice each, random? What breaks the igloo and when — a timer after first arrival, a weather phase, or leaving it? What happens to penguins not at the igloo when the igloo breaks or the party moves on? Does the boss appear after igloo 3 is reached, after it breaks, at a fixed place? Does defeating it end the run with a victory screen?
 
-### Gameplay — enemies, attack, items
+### Cold, freezing & carrying
 
-- **G5. Enemies and other threats.** Who are they (walruses, snowmen, polar bears, ice imps, angry seals…)? Which behaviours are needed: chasers, ranged attackers, fire-extinguishers, area-denial ice patches, elite/boss? Do they scale with player count? Is "enemies spawn outside the screen" always true if the shared camera zooms out for 6 players?
-- **G6. Snowball attack and controls.** Is aiming fully automatic (player only moves, like Vampire Survivors), or manual aim/direction, or auto-aim with a manual target priority? The "bend, make a snowball, throw" sequence — is it pure flavour, or does it cost movement/time (wind-up, slower while bending)? Can players throw friendly fire at each other or at campfires (extinguish)? Starting weapon stats to tune around: throw rate, range, pierce, target count.
-- **G7. Input scheme.** Keyboard only (WASD/arrows), keyboard + mouse, gamepad, touch later? Any second action besides movement (dash, interact, emote)? One button for everything or just move?
+- **R3-4. Downed, thaw, carry, restart.**
+  - Thaw: teammate stands near for X seconds? Does the thawer stop attacking / lose heat? Is "once per run" per penguin or per team?
+  - Frozen solid (second freeze): one carrier at a time? Is the carrier slowed, and does carrying stop their attacks? Can the frozen penguin be dropped, thawed at a campfire, or only at the next igloo?
+  - "Otherwise restart from last igloo": does the frozen penguin respawn at the last igloo with full heat while the rest of the party continues, or does the whole party fail/reset if nobody carries? What is the penalty (items? time?)?
+  - Solo run: same rule?
+  - Disconnected guests: is their downed body carried like any penguin, or do they simply wait to rejoin before the party leaves the next igloo (D20)?
+- **R3-5. Warmth sources and weather.** Do campfires/shelters/igloos actively regenerate heat (how fast relative to drain) or only pause it? Radius around fires? "Enemies avoid campfires" — never enter the radius, or just not target penguins inside? What exactly is a **shelter** (cave, hut, windbreak) and how does it differ from a campfire and an igloo? How does blizzard intensity vary — global timer ramp, random squalls, stronger near igloos? Which numbers should gear modify: drain rate, max heat, recovery rate, warm radius?
 
-### Gameplay — upgrades & equipment
+### Enemies, spawns & items
 
-- **G8. How upgrades are earned and owned.**
-  - Source: level-up choice screen, pickups dropped by enemies, campfire shop with coins, timed supply drops, plain stat increases?
-  - Individual per penguin, or shared team upgrades, or both?
-  - **Multiplayer timing problem:** if a player gets a "choose 1 of 3" card screen while the game is real-time, do others keep fighting (player is vulnerable), does the game slow/pause for everyone, or is it a quick pickup with no modal? Pick a rule.
-- **G9. Equipment model.** Which slots exist (head / hands / neck / …)? Are items pure upgrades, trade-offs, or stacks (e.g. 3 gloves → better glove)? Passive powers only, or some active/on-cooldown abilities? How do combinations work — fixed recipes (glove + icicle necklace = ice barrage) or emergent tag synergies? Is there a drop/trade/steal between players?
-- **G10. Item scope for the first playable.** Propose a concrete starting kit to validate the fun: e.g. 6–8 items, 1–2 evolutions, 4 enemy types, 2 fire types, 1 map. What is the minimum list you want to see first, and what are your "must-have signature items" (top hat, glove, icicle necklace, …)?
+- **R3-6. Enemy roster (propose for sign-off).** With one enemy type at the start, three types + boss by the end. Strawman:
+  1. **Frost Mite / Snow Flea** — basic slow melee chaser in small packs, small heat steal.
+  2. **Heat Thief (ember gremlin / hungry seal)** — fast, latches on and steals a big chunk of heat; maybe drops it back if killed quickly.
+  3. **Snowman (or Ice Shaman)** — ranged frost lobber that slows movement / creates a cold patch, keeping distance.
+  - **Boss after igloo 3:** big heat-stealing colossus (Yeti / walrus / snow golem) with a charge and add-summoning; final fight of the prototype.
+  Do these mechanics sound right? Do you have your own fiction/names for the three and the boss, or should I finalize mechanics first and you theme them? What does a hit do besides stealing heat — knockback, stun, slow? Do enemies have HP that scales, or die to a fixed number of snowballs?
+- **R3-7. Where do enemies spawn when each device has its own camera?** Options: (a) host spawns enemies just outside each penguin's current device view (devices report their view size), (b) spawn at a fixed world-space radius around each penguin regardless of screen, (c) around the host / group centre. Cap on live enemies? Despawn when far from all penguins? Does "ramp up as players go" key off elapsed time, current igloo stage, or team kills?
+- **R3-8. Upgrade source and ownership.** Do upgrades come only as igloo rewards, or also enemy/boss drops and pickups in the world? Is each ground item first-come-first-served among nearby penguins, or instanced per penguin? What happens to unpicked items when the igloo breaks? Rarity tiers? Unique items, or duplicates that stack/level? Does the inventory UI pause or overlay on mobile without stopping the game?
+- **R3-9. Item model and first kit.** One item per slot (5 equipped max)? Define "type": set tags like *Warm*, *Ice*, *Snowball*, plus hybrid items? Set bonuses at 2 pieces, bigger at 4? Can weapons (icicle necklace) auto-fire alongside the snowball? Are items visible on the penguin model when equipped (hat on head, scarf on neck)? Are you supplying the item list/fiction, or should I draft a first table of ~12 items + 4 sets + bonuses for your edit?
 
-### Gameplay — togetherness, camera, style
+### Camera, local co-op, input
 
-- **G11. Leash rule, precisely.** Proposed reading: the camera and a world-space leash box follow the **centroid of all penguins**; a player hitting the box edge is clamped like a wall and visibly drifts off-centre on screen. Questions:
-  - Is the box centred on the group centroid, or on the host, or on the camera?
-  - Hard clamp, or soft push-back with a warning (frost wind, screen edge indicator)?
-  - Is the box visible (e.g. blizzard wall at the edge)? What is the failure feel when someone is clamped — do they lose warmth because they are separated?
-  - Fixed world size, or scale with player count? (Owner unsure — propose a default and play-test.) Start: fixed box roughly 1.5 screens wide for 2 players; grow sub-linearly with N.
-  - Does the leash apply to the camera only, or also to snowballs/enemies? (Enemies "spawn outside the screen" — whose screen?)
-- **G12. Camera & view.** One shared camera for all players (natural with the leash) vs per-player camera? Top-down or isometric — pick now. For 6 players: fixed zoom, zoom-out as group spreads, or fixed world view? What aspect ratio / minimum viewport should be the design target?
-- **G13. Visual style and art pipeline.** "Low-poly pixelated" can mean: 3D low-poly rendered to a low-res pixelated buffer (e.g. Three.js) or 2D pixel sprites drawn from low-poly pre-renders, or hand-pixeled 2D. Which one? Who/what produces the art (hand-drawn, asset packs, generated, programmer art first)? Is there a written style guide (palette, pixel density, outline rules) to keep it consistent? Does the camera rotate (isometric 4-way or fixed 3/4 view)?
+- **R3-10. Local same-device co-op.** Is it a real prototype feature or a nice-to-have? How many local penguins per device (2? up to 6?) and does each count toward the 6-player cap? Which devices/inputs: desktop keyboard (WASD for P1, arrows for P2?) plus gamepads, and can two people play split-screen on a phone? Confirm landscape-only on mobile and touch controls (left stick + interact button; any second action?).
+- **R3-11. Split view and awareness.** Split axis (vertical/horizontal) and merge-back behaviour? When a remote teammate leaves your screen, do you get any off-screen indicator (arrow, distance, "teammate freezing" warning), or nothing at all? Confirm there is no distance limit or wall of any kind for the prototype.
 
-### Networking & runtime
+### Look, sound, engineering
 
-- **N1. Trystero and connection resilience.**
-  - Confirm **Trystero** (`trystero` npm package, current API: `joinRoom({appId, ...}, roomId)`, Nostr public relays by default; also MQTT / BitTorrent / ws-relay / Supabase / Firebase). Signaling relays only swap handshakes; gameplay stays direct P2P.
-  - Trystero ships STUN but **no TURN**. ~10–15% of real-world networks (strict corporate/dorm/carrier NAT, some VPNs) cannot hole-punch and will fail with `peer-connect-failed` unless a TURN server is configured. For the prototype: accept best-effort no-TURN (document "doesn't work on some networks"), or allow adding a free-tier TURN later?
-  - Relay fallback: try one strategy only, or add a second (e.g. Nostr default, manual retry with MQTT/Torrent) if no peers appear?
-- **N2. Room access and host authority.**
-  - Use Trystero `roles({selfAsAdmin: true})` on the host so only the host can write authoritative room state, `maxUsers: 6`, and an invite roomId in the link/QR.
-  - Should the room have an optional password/PIN, or is "whoever has the link can join" fine?
-  - Are player names free text (with moderation/unicity concerns) or auto-assigned with optional rename?
-  - Cap enforcement: 7th joiner gets a "room full" screen (Trystero `maxUsers` helps).
-- **N3. Simulation and sync model — must decide before coding.**
-  - (a) **Pure host-authoritative**: host simulates everything; guests send inputs; host broadcasts snapshots (~15–20 Hz); guests interpolate. Own penguin feels RTT-delayed for guests.
-  - (b) **Host-authoritative + local prediction** of the guest's own movement/attack, reconciled with host snapshots. Best balance of simplicity and feel; no global determinism needed.
-  - (c) **Deterministic rollback** (Cheetah-style): every peer runs the same fixed-tick sim from inputs; mispredictions replay. Most responsive, most complex; determinism rules (fixed-point/randomness) required.
-  - Recommendation for prototype: **(b)**; (a) acceptable for v0 if the game is slow enough. Pick one explicitly, plus target tick rate (30 / 60 Hz) and snapshot rate.
-- **N4. Lifecycle edge cases.**
-  - Host closes tab or crashes → match ends for everyone (acceptable for v0?) or host migration?
-  - Guest leaves mid-run → their penguin is removed, becomes AI, or stays frozen? Can they rejoin the same run?
-  - Mid-run joining allowed or lobby-only?
-  - Pause: any pause in multiplayer? (Proposal: none; timeouts only in lobby.)
-  - Host tab throttling: background tabs get timer/rAF throttling, which would slow the simulation for everyone; plan is a Web Worker for the host sim + "keep this tab visible" warning. OK?
-- **N5. Persistence and meta.** Anything saved between sessions: unlocks, best times, settings, display name? Any leaderboard/seed sharing (would need a server or manual codes — probably out of scope)?
-
-### Delivery & tooling
-
-- **T1. Rendering stack.** Solid 2.0 owns menus/lobby/HUD. For the game field: 2D Canvas, PixiJS (WebGL 2D), or Three.js (3D, can do orthographic/isometric low-poly or pixelated render). Depends on G13.
-- **T2. GitHub Pages on a private repo.** On GitHub Free, a Pages site built from a private repo is **publicly reachable** at its `github.io` URL even though source stays private. Acceptable? Custom domain or default `woyken.github.io/project-icicle-break`?
-- **T3. CI gates.** Require green typecheck + lint + unit tests + build before merge to `main`? PR preview deployments are not natively supported on Pages — skip previews?
-- **T4. Toolchain.** Vite + TypeScript + Vitest (+ Playwright for browser/e2e later?); npm or pnpm; Node LTS pin.
-- **T5. Browser/device support.** Which browsers must work on day one (Chrome/Edge/Firefox/Safari desktop)? Mobile/touch in scope at all?
+- **R3-12. Renderer, art and audio.** Confirm **Three.js** with an orthographic isometric camera and low-poly models with nearest-filtered pixel textures (no pixelation post-process). Who creates models, textures and animations — you (Blender?), generated, asset packs, or should I build code-placeholder primitives first? Any moodboard/reference? Fixed camera angle without rotation, true 2:1 isometric at 45°? Stepped (e.g. 8–12 fps) animation? Is **audio** (music, SFX) in the prototype scope or silent?
+- **R3-13. Engineering defaults to confirm.**
+  - Pure host-authoritative sync for v0: guests send movement input; host simulates and broadcasts snapshots (e.g. 15–20 Hz); guests interpolate and show their own movement only when the host confirms it. No prediction.
+  - Simulation runs on the **main thread** (no Web Worker for v0), written as pure TypeScript decoupled from rendering so it can move later.
+  - Host sends the full world state to every guest (nothing is hidden).
+  - Room via Trystero: unique `appId` (e.g. `woyken/project-icicle-break`), random join id, `maxUsers: 6`, optional password/PIN or open-to-link?
+- **R3-14. Delivery details.**
+  - PR previews: since Pages has no native previews, plan is **gh-pages-branch deployments** (main at root, PR builds under `/pr-preview/pr-<n>/`, auto-removed when the PR closes), e.g. `rossjrw/pr-preview-action`. Acceptable, or do you prefer an external host (Cloudflare Pages) for previews?
+  - Pages URL: default `https://woyken.github.io/project-icicle-break/` or custom domain?
+  - CI before merge: typecheck + lint + unit tests + build (+ Playwright smoke on the built preview?). Required check on `main`?
+  - Tooling baseline (matching your `find-me-home` setup): pnpm 12, Node 26 (`engines`/`.nvmrc`), Vite 8, solid-js 2.0.6, @solidjs/vite-plugin 3, TypeScript 7, oxlint + oxfmt, Vitest 5, Playwright, three, qrcode. Tailwind 4 or plain CSS? Any objection to these choices?
 
 ## 5. Research notes (for reference, not decisions)
 
-### Trystero (current, v0.27+ API)
-- Zero-backend WebRTC rooms: `joinRoom({appId, ...}, roomId)`; main package uses public **Nostr** relays by default (redundancy 5); interchangeable strategies: `@trystero-p2p/mqtt`, `/torrent`, `/ws-relay`, `/supabase`, `/firebase`.
-- Features: `makeAction` (messages/RPC), `makeState`/`makeUserState` (synced state), `roles()` (verified host/admin permissions, self-certifying room ids `roomId~userId`), `password`, `maxUsers`, `room.ping(userId)`, `turnConfig`, `relayConfig`.
-- STUN included (Google + Cloudflare); no TURN by default (~10–15% of networks need it).
-- Testing gotcha: tabs in the same browser profile share the same `userId`; use a private window or `identity: 'none'`.
-- `appId` must be unique to this game (e.g. `woyken/project-icicle-break`); generic ids risk colliding on public relays.
-- Peers form a full mesh; with ≤6 players that is at most 15 connections, fine.
+### Trystero (0.27.x, current API)
+- Zero-backend WebRTC rooms: `joinRoom({appId, ...}, roomId)`; main package uses public **Nostr** relays (redundancy 5); interchangeable strategies: `@trystero-p2p/mqtt`, `/torrent`, `/ws-relay`, `/supabase`, `/firebase`.
+- Features: `makeAction` (messages/RPC), `makeState`/`makeUserState`, `roles()` (verified host/admin authority, self-certifying room ids), `password`, `maxUsers`, `room.ping(userId)`, `turnConfig`, `relayConfig`.
+- STUN included (Google + Cloudflare); **no TURN by default**. Owner's earlier project (`find-me-home/src/households/trystero-room.ts`, Trystero 0.25 + password + actions) worked phone-to-phone across NATs, so hole-punching works often; the no-TURN caveat only affects the minority of strict networks. Decision: best effort, add `turnConfig` later if real users hit it.
+- Testing gotcha: tabs in the same browser profile share one `userId`; use a private window or `identity: 'none'`.
+- `appId` must be unique (e.g. `woyken/project-icicle-break`) to avoid collisions on public relays.
+- Peers form a full mesh; ≤6 peers = at most 15 connections, fine.
 
 ### PurrNet Cheetah (reference only)
-- Deterministic fixed-tick match engine: every machine runs the same simulated code from exchanged inputs, with prediction and rollback; rendering/HUD/audio stay local. Three.js supported. Browser matches normally use PurrNet's relay/consensus service — one reason we are not using it directly.
+- Deterministic fixed-tick match engine with prediction/rollback; every machine runs the same sim from inputs. Browser matches normally use PurrNet's relay/consensus service — one reason we are not using it directly.
 
 ## 6. Non-goals (provisional)
 
-- No game server, database, or user accounts.
-- No native/mobile apps.
+- No game server, database, user accounts, or matchmaking list.
+- No PvP, no character selection, no meta-progression persistence in the prototype.
+- No per-player-count difficulty scaling in the prototype.
+- No native/mobile app-store builds.
