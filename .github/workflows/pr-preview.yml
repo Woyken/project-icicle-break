@@ -1,0 +1,45 @@
+name: PR preview
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: pr-preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    name: build & deploy preview
+    runs-on: ubuntu-latest
+    # Same-repository PRs only: fork PR tokens are read-only and cannot push gh-pages.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    steps:
+      - name: Checkout
+        if: github.event.action != 'closed'
+        uses: actions/checkout@v7
+      - name: Set up pnpm
+        if: github.event.action != 'closed'
+        uses: pnpm/action-setup@v6
+        with:
+          version: 12.31.0
+      - name: Set up Node
+        if: github.event.action != 'closed'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - name: Install dependencies
+        if: github.event.action != 'closed'
+        run: pnpm install --frozen-lockfile
+      - name: Build preview
+        if: github.event.action != 'closed'
+        run: pnpm exec vp build
+      - name: Publish or remove PR preview
+        uses: rossjrw/pr-preview-action@v1
+        with:
+          source-dir: ./dist

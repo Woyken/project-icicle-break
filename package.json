@@ -1,0 +1,37 @@
+{
+  "name": "project-icicle-break",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vp dev",
+    "build": "vp build",
+    "preview": "vp preview",
+    "check": "vp check",
+    "test": "vp test run",
+    "e2e": "playwright test"
+  },
+  "dependencies": {
+    "@solidjs/web": "^2.0.6",
+    "pixi.js": "^8.24.0",
+    "solid-js": "^2.0.6"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@solidjs/vite-plugin": "^3.0.1",
+    "@types/node": "^26.6.12",
+    "typescript": "~7.1.2",
+    "vite": "catalog:",
+    "vite-plus": "catalog:"
+  },
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "version": "12.31.0",
+      "onFail": "download"
+    }
+  },
+  "engines": {
+    "node": ">=26"
+  }
+}

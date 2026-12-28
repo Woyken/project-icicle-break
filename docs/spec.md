@@ -34,13 +34,13 @@ BOOT → LANDING → LOBBY → [leg 1..3: FIELD → IGLOO_INTERIOR → (collapse
                                     └──────────── run dead ─────────────────────────────┘
 ```
 
-| Phase | Enter when | Leave when |
-|---|---|---|
-| `lobby` | Room joined / after results | Host presses **Start run** (≥ 1 penguin, room ≤ 6) |
-| `field` | Leg 1..3 starts: party placed at leg start (wreck / origin); leg generated | All **mobile** penguins stand in the igloo door zone → `igloo_interior` |
-| `igloo_interior` | All penguins placed in the room; fainted ones get `frostbite` for next leg | Exit fires: all in exit zone (instant), or strict majority stays in the exit zone for 10 continuous seconds → next phase |
-| `boss` | After `igloo_interior` of leg 3 exits: igloo 3 collapses, boss erupts at the wreck | Boss HP ≤ 0 → `results(victory)`; no active penguin → `results(wiped)` |
-| `results` | Victory or wipe | Host/any → back to `lobby` (same room, new run) |
+| Phase            | Enter when                                                                         | Leave when                                                                                                               |
+| ---------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `lobby`          | Room joined / after results                                                        | Host presses **Start run** (≥ 1 penguin, room ≤ 6)                                                                       |
+| `field`          | Leg 1..3 starts: party placed at leg start (wreck / origin); leg generated         | All **mobile** penguins stand in the igloo door zone → `igloo_interior`                                                  |
+| `igloo_interior` | All penguins placed in the room; fainted ones get `frostbite` for next leg         | Exit fires: all in exit zone (instant), or strict majority stays in the exit zone for 10 continuous seconds → next phase |
+| `boss`           | After `igloo_interior` of leg 3 exits: igloo 3 collapses, boss erupts at the wreck | Boss HP ≤ 0 → `results(victory)`; no active penguin → `results(wiped)`                                                   |
+| `results`        | Victory or wipe                                                                    | Host/any → back to `lobby` (same room, new run)                                                                          |
 
 - During `field`, any tick with **zero active penguins** (all downed / frozen solid / disconnected)
   → `results(wiped)`.
@@ -65,15 +65,15 @@ BOOT → LANDING → LOBBY → [leg 1..3: FIELD → IGLOO_INTERIOR → (collapse
 
 Run seed: random uint32 at run start (shared to guests). Per-leg PRNG: `mulberry32(hash(seed, leg))`.
 
-| Item | Rule |
-|---|---|
-| Start `S` | Leg 1: origin `(0,0)`. Legs 2–3: previous igloo position. |
-| Next igloo `G` | Random angle `θ ∈ [0, 2π)`, `D_igloo = 78 × U(0.9, 1.1)` tiles (≈ 30 s at base speed). Igloo radius 2.2 tiles; **door zone** = circle radius 1.6 tiles at the front of the igloo (facing `S`). |
-| Campfires | 2–4; `t_i` spread along `S→G` with jitter ±0.35, lateral offset 8–18 tiles, min 10 tiles apart, ≥ 9 tiles from `S`, `G` and shelters. Radius 3.0 tiles. Permanent. |
-| Shelters | 1–2; `t` in 0.3–0.7, lateral 10–20 tiles, ≥ 10 from fires/shelters, ≥ 9 from `S`/`G`. Radius 2.5 tiles. One shelter has a chest with 60 % chance (max 1 chest per leg). |
-| Obstacles | 28–40 solid circles, radius 0.7–1.4 tiles, scattered in the corridor `S→G` ±28 tiles laterally; keep ≥ 8 tiles from `S`/`G`, ≥ 6 from fires/shelters, ≥ 2.5 apart. Block penguins and enemies (circle collision + slide). |
-| Decorations | 150–250 seeded non-solid props (drifts, twigs, footprints, ice shards), purely visual. |
-| World bounds | None. Coordinates unbounded; far-from-igloo storm is the lethal limit. |
+| Item           | Rule                                                                                                                                                                                                                      |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Start `S`      | Leg 1: origin `(0,0)`. Legs 2–3: previous igloo position.                                                                                                                                                                 |
+| Next igloo `G` | Random angle `θ ∈ [0, 2π)`, `D_igloo = 78 × U(0.9, 1.1)` tiles (≈ 30 s at base speed). Igloo radius 2.2 tiles; **door zone** = circle radius 1.6 tiles at the front of the igloo (facing `S`).                            |
+| Campfires      | 2–4; `t_i` spread along `S→G` with jitter ±0.35, lateral offset 8–18 tiles, min 10 tiles apart, ≥ 9 tiles from `S`, `G` and shelters. Radius 3.0 tiles. Permanent.                                                        |
+| Shelters       | 1–2; `t` in 0.3–0.7, lateral 10–20 tiles, ≥ 10 from fires/shelters, ≥ 9 from `S`/`G`. Radius 2.5 tiles. One shelter has a chest with 60 % chance (max 1 chest per leg).                                                   |
+| Obstacles      | 28–40 solid circles, radius 0.7–1.4 tiles, scattered in the corridor `S→G` ±28 tiles laterally; keep ≥ 8 tiles from `S`/`G`, ≥ 6 from fires/shelters, ≥ 2.5 apart. Block penguins and enemies (circle collision + slide). |
+| Decorations    | 150–250 seeded non-solid props (drifts, twigs, footprints, ice shards), purely visual.                                                                                                                                    |
+| World bounds   | None. Coordinates unbounded; far-from-igloo storm is the lethal limit.                                                                                                                                                    |
 
 `igloo_interior` room: fixed rectangle 16 × 11 tiles, walls block movement, no obstacles.
 Chest at the north wall; up to 6 spawn mats around the centre; exit zone = door mat at the south
@@ -110,21 +110,21 @@ Sim fixed step: **30 Hz** (`dt = 1/30 s`). Host only. All timers in seconds unle
 
 ### 5.1 Penguin movement and heat
 
-| Constant | Value |
-|---|---|
-| Base move speed | 2.6 tiles/s (ground), acceleration snap (instant), max 2.6 |
-| Collision radius | 0.45 tiles (vs obstacles, walls, arena ring) |
-| `MAX_HEAT` | 100 (75 while Frostbite is active) |
-| `BASE_DRAIN` | 1.6 heat/s |
-| `LEG_STEP` | leg 1: 1.0 · leg 2: 1.15 · leg 3: 1.3 · boss: 1.3 |
-| `RAMP_RATE` | +0.8 %/s of leg elapsed time → `1 + 0.008 × t_leg` |
-| Distance factor `F(D)` | `clamp(0.75 + 0.75 × D / D_igloo, 0.75, 3.0)`, `D` = ground distance to current igloo goal; boss: `F = 1.0` |
-| Outside drain | `BASE_DRAIN × LEG_STEP × (1 + 0.008 t_leg) × F(D)` heat/s |
-| Campfire regen | `+8` heat/s while inside any campfire radius (3.0 tiles); drain replaced by regen |
-| Shelter regen | `+5` heat/s while inside any shelter radius (2.5 tiles); drain replaced by regen |
-| Overlap | Highest applicable regen wins (not additive) |
-| Igloo arrival | `heat = maxHeat` for everyone |
-| Max heat changes | Frostbite sets `maxHeat = 75` for the next leg; clears on arriving at the next igloo; heat set to `maxHeat` on arrival |
+| Constant               | Value                                                                                                                  |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Base move speed        | 2.6 tiles/s (ground), acceleration snap (instant), max 2.6                                                             |
+| Collision radius       | 0.45 tiles (vs obstacles, walls, arena ring)                                                                           |
+| `MAX_HEAT`             | 100 (75 while Frostbite is active)                                                                                     |
+| `BASE_DRAIN`           | 1.6 heat/s                                                                                                             |
+| `LEG_STEP`             | leg 1: 1.0 · leg 2: 1.15 · leg 3: 1.3 · boss: 1.3                                                                      |
+| `RAMP_RATE`            | +0.8 %/s of leg elapsed time → `1 + 0.008 × t_leg`                                                                     |
+| Distance factor `F(D)` | `clamp(0.75 + 0.75 × D / D_igloo, 0.75, 3.0)`, `D` = ground distance to current igloo goal; boss: `F = 1.0`            |
+| Outside drain          | `BASE_DRAIN × LEG_STEP × (1 + 0.008 t_leg) × F(D)` heat/s                                                              |
+| Campfire regen         | `+8` heat/s while inside any campfire radius (3.0 tiles); drain replaced by regen                                      |
+| Shelter regen          | `+5` heat/s while inside any shelter radius (2.5 tiles); drain replaced by regen                                       |
+| Overlap                | Highest applicable regen wins (not additive)                                                                           |
+| Igloo arrival          | `heat = maxHeat` for everyone                                                                                          |
+| Max heat changes       | Frostbite sets `maxHeat = 75` for the next leg; clears on arriving at the next igloo; heat set to `maxHeat` on arrival |
 
 Frostbite applies only to penguins immobilized when the party enters an igloo (D12/D21); the exit
 countdown never applies it. In the boss phase (no next igloo) an active Frostbite lasts the whole
@@ -137,64 +137,64 @@ breath puffs · `0–0.3` strong shiver + blue tint + frost speckles · `downed`
 
 ### 5.2 Downed, thaw, frozen solid, carry, faint, disconnect
 
-| Event | Rule |
-|---|---|
-| Heat reaches 0, first time this leg | → `downed` (cannot move/attack; enemies ignore downed penguins and retarget) |
-| Thaw | Any `normal` penguin within 1.2 tiles of a downed penguin continuously for **1.5 s**; progress resets if the thawer leaves range or is downed; multiple thawers don't stack. On thaw: `heat = 0.3 × maxHeat`, state `normal`, `thawUsed = true`. |
-| Heat reaches 0 with `thawUsed = true` | → `frozenSolid` (cannot act, cannot be thawed by hand) |
-| Pick up frozen penguin | A `normal` penguin within 1.0 tile presses **interact** (not already carrying) → `carrying` (that penguin's state); frozen penguin rides at the carrier's position. Press interact again drops it at an adjacent free spot. |
-| Carrier | Speed × 0.6, can still attack, counts as **active**. If the carrier goes down/frozen, the carried penguin is dropped (still `frozenSolid`). |
-| Disconnect mid-leg | Host sets that guest's penguins to `disconnected`: immobile like downed, not thawable, enemies ignore them. They count as not reached on igloo arrival. |
+| Event                                       | Rule                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Heat reaches 0, first time this leg         | → `downed` (cannot move/attack; enemies ignore downed penguins and retarget)                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| Thaw                                        | Any `normal` penguin within 1.2 tiles of a downed penguin continuously for **1.5 s**; progress resets if the thawer leaves range or is downed; multiple thawers don't stack. On thaw: `heat = 0.3 × maxHeat`, state `normal`, `thawUsed = true`.                                                                                                                                                                                                                                                               |
+| Heat reaches 0 with `thawUsed = true`       | → `frozenSolid` (cannot act, cannot be thawed by hand)                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Pick up frozen penguin                      | A `normal` penguin within 1.0 tile presses **interact** (not already carrying) → `carrying` (that penguin's state); frozen penguin rides at the carrier's position. Press interact again drops it at an adjacent free spot.                                                                                                                                                                                                                                                                                    |
+| Carrier                                     | Speed × 0.6, can still attack, counts as **active**. If the carrier goes down/frozen, the carried penguin is dropped (still `frozenSolid`).                                                                                                                                                                                                                                                                                                                                                                    |
+| Disconnect mid-leg                          | Host sets that guest's penguins to `disconnected`: immobile like downed, not thawable, enemies ignore them. They count as not reached on igloo arrival.                                                                                                                                                                                                                                                                                                                                                        |
 | Igloo arrival (entry trigger, **no timer**) | Fires the moment **all alive mobile** penguins (`normal` or `carrying`) are inside the entry zone (≥ 1 penguin), evaluated on each tick. A `downed` penguin thawed before entry becomes mobile and must enter too. Penguins still `downed`, `frozenSolid` (not being carried) or `disconnected` at that moment **faint**: teleported into the room, state reset `normal`, `frostbite = true` for the next leg. Carried penguins arrive normally. All `thawUsed` counters reset. Offer generation runs for all. |
-| Inside `igloo_interior` | No drain, no enemies, all states normal, heat = maxHeat (or 75 for fainted ones who carry Frostbite into the next leg). |
-| Exit fires | Everyone transitions to the next leg (or boss); penguins not in the exit zone are simply moved along; no faint, no debuff. |
-| Run dead | Zero **active** penguins (`normal` or `carrying`) → `results(wiped)`. Frozen/downed penguins do not keep the run alive. |
-| Reconnect | A disconnected guest rejoining the same room before the interior exit regains control of their penguins in the room (normal, full heat). Rejoining after exit while the run is live → not re-seated (may spectate); at exit their penguins are removed from the party and the slot is freed. |
+| Inside `igloo_interior`                     | No drain, no enemies, all states normal, heat = maxHeat (or 75 for fainted ones who carry Frostbite into the next leg).                                                                                                                                                                                                                                                                                                                                                                                        |
+| Exit fires                                  | Everyone transitions to the next leg (or boss); penguins not in the exit zone are simply moved along; no faint, no debuff.                                                                                                                                                                                                                                                                                                                                                                                     |
+| Run dead                                    | Zero **active** penguins (`normal` or `carrying`) → `results(wiped)`. Frozen/downed penguins do not keep the run alive.                                                                                                                                                                                                                                                                                                                                                                                        |
+| Reconnect                                   | A disconnected guest rejoining the same room before the interior exit regains control of their penguins in the room (normal, full heat). Rejoining after exit while the run is live → not re-seated (may spectate); at exit their penguins are removed from the party and the slot is freed.                                                                                                                                                                                                                   |
 
 ### 5.3 Attacks and equipment effects
 
 Auto-aim: each attack fires at the nearest enemy within its range when its cooldown is ready;
 no manual aim, no firing at nothing. Facing = aim direction while firing, else movement direction.
 
-| Attack | Source | Range (tiles) | Rate | Damage | Speed | Pierce | Notes |
-|---|---|---|---|---|---|---|---|
-| Snowball | default hands | 9 | 1.6/s | 10 | 16 | 0 | radius 0.35, knockback 2.5 |
-| Frostbite Gauntlet | weapon | 5.5 | 1.4/s | 7 | 14 | 0 | 3 shards at −18°/0°/+18° |
-| Hot Skillet | weapon | 2.3 | 0.9/s | 18 | melee | — | 180° arc facing target, hits all, knockback 8 |
-| Frozen Fish | weapon | 7 out | 1.0/s | 12 | 11 out / 13 back | ∞ | boomerang; each enemy once per pass |
-| Slush Slinger | weapon | 5 | 2.8/s | 5 | 15 | 0 | 3 pellets at −12°/0°/+12° |
-| Icicle | Icicle Necklace (secondary) | 10 | 1/1.5 s (×1.3 with Ice Crown) | 12 | 18 | 1 | fires alongside the basic attack |
+| Attack             | Source                      | Range (tiles) | Rate                          | Damage | Speed            | Pierce | Notes                                         |
+| ------------------ | --------------------------- | ------------- | ----------------------------- | ------ | ---------------- | ------ | --------------------------------------------- |
+| Snowball           | default hands               | 9             | 1.6/s                         | 10     | 16               | 0      | radius 0.35, knockback 2.5                    |
+| Frostbite Gauntlet | weapon                      | 5.5           | 1.4/s                         | 7      | 14               | 0      | 3 shards at −18°/0°/+18°                      |
+| Hot Skillet        | weapon                      | 2.3           | 0.9/s                         | 18     | melee            | —      | 180° arc facing target, hits all, knockback 8 |
+| Frozen Fish        | weapon                      | 7 out         | 1.0/s                         | 12     | 11 out / 13 back | ∞      | boomerang; each enemy once per pass           |
+| Slush Slinger      | weapon                      | 5             | 2.8/s                         | 5      | 15               | 0      | 3 pellets at −12°/0°/+12°                     |
+| Icicle             | Icicle Necklace (secondary) | 10            | 1/1.5 s (×1.3 with Ice Crown) | 12     | 18               | 1      | fires alongside the basic attack              |
 
 Item effects (all `equipped` aggregated):
 
-| Item | Effect in code |
-|---|---|
-| Bobble Beanie | `drainMult × 0.92` |
-| Warm Scarf | `drainMult × 0.90` |
-| Chunky Sweater | `regenMult × 1.25` |
-| Toasty Slippers | `regenMult × 1.15` |
-| Wool Mittens | snowball projectile radius × 1.30, damage × 1.15 |
-| Hot Skillet | replaces basic attack |
-| Ice Crown | icicle rate × 1.3 |
-| Icicle Necklace | enables secondary icicle attack |
-| Frostbite Gauntlet | replaces basic attack |
-| Frozen Fish | replaces basic attack |
-| Glacier Vest | attacks apply chill 20 % / 1 s |
-| Ice Skates | `moveMult × 1.15` |
-| Trapper Cap | `attackRateMult × 1.15` |
-| Snowflake Charm | `pierceBonus +1` on all projectile attacks (melee unaffected) |
-| Pitching Glove | `attackRateMult × 1.25` |
-| Slush Slinger | replaces basic attack |
-| Snowman's Coat | snowball damage × 1.25, knockback × 1.25 |
-| Springy Snowshoes | `moveMult × 1.10` |
+| Item               | Effect in code                                                |
+| ------------------ | ------------------------------------------------------------- |
+| Bobble Beanie      | `drainMult × 0.92`                                            |
+| Warm Scarf         | `drainMult × 0.90`                                            |
+| Chunky Sweater     | `regenMult × 1.25`                                            |
+| Toasty Slippers    | `regenMult × 1.15`                                            |
+| Wool Mittens       | snowball projectile radius × 1.30, damage × 1.15              |
+| Hot Skillet        | replaces basic attack                                         |
+| Ice Crown          | icicle rate × 1.3                                             |
+| Icicle Necklace    | enables secondary icicle attack                               |
+| Frostbite Gauntlet | replaces basic attack                                         |
+| Frozen Fish        | replaces basic attack                                         |
+| Glacier Vest       | attacks apply chill 20 % / 1 s                                |
+| Ice Skates         | `moveMult × 1.15`                                             |
+| Trapper Cap        | `attackRateMult × 1.15`                                       |
+| Snowflake Charm    | `pierceBonus +1` on all projectile attacks (melee unaffected) |
+| Pitching Glove     | `attackRateMult × 1.25`                                       |
+| Slush Slinger      | replaces basic attack                                         |
+| Snowman's Coat     | snowball damage × 1.25, knockback × 1.25                      |
+| Springy Snowshoes  | `moveMult × 1.10`                                             |
 
 Set bonuses (active while ≥ 2 equipped items of the type; two sets can be active at once):
 
-| Set (2 pcs) | Bonus |
-|---|---|
-| Warm — **Toasty** | `drainMult × 0.80` |
-| Frost — **Deep Freeze** | every attack applies chill 25 % / 1.5 s (half effect on boss); replaces Glacier Vest's 20 %/1 s |
-| Flurry — **Blizzard Volley** | each penguin counts basic attacks; every 5th launches 2 extra copies rotated ±15° |
+| Set (2 pcs)                  | Bonus                                                                                           |
+| ---------------------------- | ----------------------------------------------------------------------------------------------- |
+| Warm — **Toasty**            | `drainMult × 0.80`                                                                              |
+| Frost — **Deep Freeze**      | every attack applies chill 25 % / 1.5 s (half effect on boss); replaces Glacier Vest's 20 %/1 s |
+| Flurry — **Blizzard Volley** | each penguin counts basic attacks; every 5th launches 2 extra copies rotated ±15°               |
 
 Chill slows enemy movement and attack cadence by the factor; does not affect knockback.
 `attackRateMult` applies to the basic attack and the icicle.
@@ -227,14 +227,15 @@ decays with half-life 0.12 s; enemies never enter a campfire radius (steer aroun
 they may wait at its edge); enemies ignore downed/frozen/carried penguins and pick the nearest
 active penguin as target; chill slows movement and cadence by the set factor.
 
-| Enemy | HP | Speed (tiles/s) | Behaviour |
-|---|---|---|---|
-| **Snow Flea** | 20 | 1.56 | Chases target; on contact (cooldown 0.8 s each): −6 heat, knockback 5. |
-| **Heat Thief** | 40 | 3.25 | Chases; latch (cooldown 2 s): −15 heat, knockback 4, then flees directly away from nearest penguin for 2.5 s. If killed while it holds stolen heat → drops a **Heat Mote** (pickup radius 0.8; +10 heat, capped at maxHeat; expires after 20 s). |
-| **Snowman / Ice Shaman** | 80 | 1.30 | Maintains 6–8 tiles from target (backs off if closer, approaches if farther); every 2.5 s (0.5 s telegraph) lobs a frostball: speed 8, TTL 2.5 s, hit −10 heat, knockback 6. |
-| **Colossus (boss)** | 600 | 1.8 (charge 11) | See below. |
+| Enemy                    | HP  | Speed (tiles/s) | Behaviour                                                                                                                                                                                                                                        |
+| ------------------------ | --- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Snow Flea**            | 20  | 1.56            | Chases target; on contact (cooldown 0.8 s each): −6 heat, knockback 5.                                                                                                                                                                           |
+| **Heat Thief**           | 40  | 3.25            | Chases; latch (cooldown 2 s): −15 heat, knockback 4, then flees directly away from nearest penguin for 2.5 s. If killed while it holds stolen heat → drops a **Heat Mote** (pickup radius 0.8; +10 heat, capped at maxHeat; expires after 20 s). |
+| **Snowman / Ice Shaman** | 80  | 1.30            | Maintains 6–8 tiles from target (backs off if closer, approaches if farther); every 2.5 s (0.5 s telegraph) lobs a frostball: speed 8, TTL 2.5 s, hit −10 heat, knockback 6.                                                                     |
+| **Colossus (boss)**      | 600 | 1.8 (charge 11) | See below.                                                                                                                                                                                                                                       |
 
 Boss (arena radius 12): immune to knockback; chill at half effect.
+
 - **Charge** (every 6–8 s, chosen vs slam): 1.0 s telegraph line toward target, then dash up to 8
   tiles at 11 tiles/s; first contact per charge: −20 heat, knockback 14.
 - **Ground Slam** (alternative): 0.9 s telegraph, then hits every penguin within 3.5 tiles:
@@ -253,11 +254,11 @@ Boss (arena radius 12): immune to knockback; chill at half effect.
   0.5), any campfire radius, or within 3 tiles of the igloo; retry up to 8 angles, then skip.
 - Type weights by leg time `t_leg`:
 
-| Leg | 0–15 s | 15–40 s | 40 s+ |
-|---|---|---|---|
-| 1 | Flea 100 % | Flea 80 / Thief 20 / Shaman 0 | Flea 65 / Thief 20 / Shaman 15 |
-| 2 | Flea 85 / Thief 15 / Shaman 0 | Flea 65 / Thief 20 / Shaman 15 | Flea 50 / Thief 25 / Shaman 25 |
-| 3 | Flea 70 / Thief 15 / Shaman 15 | Flea 50 / Thief 25 / Shaman 25 | Flea 50 / Thief 25 / Shaman 25 |
+| Leg | 0–15 s                         | 15–40 s                        | 40 s+                          |
+| --- | ------------------------------ | ------------------------------ | ------------------------------ |
+| 1   | Flea 100 %                     | Flea 80 / Thief 20 / Shaman 0  | Flea 65 / Thief 20 / Shaman 15 |
+| 2   | Flea 85 / Thief 15 / Shaman 0  | Flea 65 / Thief 20 / Shaman 15 | Flea 50 / Thief 25 / Shaman 25 |
+| 3   | Flea 70 / Thief 15 / Shaman 15 | Flea 50 / Thief 25 / Shaman 25 | Flea 50 / Thief 25 / Shaman 25 |
 
 - No design cap. Safeguards: skip spawn events while live field enemies ≥ 300 (resume below 270);
   despawn a field enemy after it has been > 45 tiles from every penguin for 3 s (boss adds exempt).
@@ -301,14 +302,14 @@ Boss (arena radius 12): immune to knockback; chill at half effect.
 
 ## 7. UI screens and HUD (Solid 2)
 
-| Screen | Contents |
-|---|---|
-| **Landing** | Title ("Project Icicle Break"), name field, **Create room**; join-code field auto-filled from `?room=`; **Join**; "rotate device" guard in portrait; audio unlock on first tap. |
-| **Lobby** | Room link + QR, list of devices and penguins (name, colour), **Add local penguin** (button or press any gamepad button), host-only **Start run**, peer/signalling status, rename. |
-| **In-game HUD** | **No cold bars, no inventory HUD** — equipped gear is shown only as visual add-ons on the penguin model. Ground-item card when a local penguin is in inspect range: name, set, effect, comparison (empty slot / swap warning / which set bonus picking it would complete), prompt "Pick up" (`E` / gamepad A / touch button). Touch controls: left virtual stick + interact button; context button shows hand icon. Exit/countdown banner ("Leaving in 10…", resets visibly when majority breaks), boss HP bar during boss, mute toggle. |
-| **Igloo interior** | Same as in-game HUD (no inventory panel); offer cards on the ground; chest prompt; countdown banner while the timer runs. |
-| **Results** | **Victory!** or **Wiped**, run time, igloos reached, kills; **Back to lobby**. |
-| **System modals** | Room full, host left, connection lost/reconnecting, rotate-device overlay. |
+| Screen             | Contents                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Landing**        | Title ("Project Icicle Break"), name field, **Create room**; join-code field auto-filled from `?room=`; **Join**; "rotate device" guard in portrait; audio unlock on first tap.                                                                                                                                                                                                                                                                                                                                                          |
+| **Lobby**          | Room link + QR, list of devices and penguins (name, colour), **Add local penguin** (button or press any gamepad button), host-only **Start run**, peer/signalling status, rename.                                                                                                                                                                                                                                                                                                                                                        |
+| **In-game HUD**    | **No cold bars, no inventory HUD** — equipped gear is shown only as visual add-ons on the penguin model. Ground-item card when a local penguin is in inspect range: name, set, effect, comparison (empty slot / swap warning / which set bonus picking it would complete), prompt "Pick up" (`E` / gamepad A / touch button). Touch controls: left virtual stick + interact button; context button shows hand icon. Exit/countdown banner ("Leaving in 10…", resets visibly when majority breaks), boss HP bar during boss, mute toggle. |
+| **Igloo interior** | Same as in-game HUD (no inventory panel); offer cards on the ground; chest prompt; countdown banner while the timer runs.                                                                                                                                                                                                                                                                                                                                                                                                                |
+| **Results**        | **Victory!** or **Wiped**, run time, igloos reached, kills; **Back to lobby**.                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| **System modals**  | Room full, host left, connection lost/reconnecting, rotate-device overlay.                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 
 All menus/navigation work with mouse/touch, keyboard (WASD/arrows + Enter/Esc) and gamepad
 (D-pad/stick + A/B). Visual style: pixel-art UI kit in the Blue-hour aurora palette, crisp edges.
@@ -414,14 +415,14 @@ and `net/codec` (heavy coverage on heat, frostbite, thaw/carry, offers, exit tim
 
 ## 12. Milestones and exit checks
 
-| # | Deliverable | Exit check (numbers, not vibes) |
-|---|---|---|
-| **M0** | Vite+ + Solid 2 scaffold, placeholder game canvas, CI, Pages deploy, PR preview workflow | CI green on a PR; preview URL loads; production URL loads after merge; preview removed after close. |
-| **M1** | Single-device run loop with placeholder art: procedural legs, movement, camera, snowball, Snow Fleas, heat drain + radial storm + cold stages, campfires/shelters, igloo interior (offers, chest, exit timer, collapse), 3 legs, boss, results, lobby start. | Automated sim test plays a full run from seed to `results(victory)` without crashing; heat math unit tests match the formulas; a human completes a run in **8–12 min**. |
-| **M2** | Depth & juice: all 18 items + 4 weapons + 3 set bonuses, Heat Thief + Heat Motes, Shaman, chests, downed/thaw/carry/frostbite, indicators, whirl of weather/FX (aurora, snow, wind, collapse, roar), audio pass 1. | Unit tests for every item effect, set bonus, frostbite, thaw/carry, offers/swap, chest, exit timer; every SFX trigger fires once (event test). |
-| **M3** | Multiplayer + mobile: lobby, link + QR, Trystero host/guest, binary snapshots + interpolation, local multi-controller + split view, touch controls (landscape), room cap 6, disconnect/rejoin/kick, host-left, Playwright 2-context smoke. | 2 browser contexts join and finish a leg in CI smoke; manual: 1 phone + 1 PC play a full run; 7th joiner rejected; host-leave modal appears. |
-| **M4** | Balance, performance, playtest fixes, docs; optional Blender sprite-sheet art pass if approved. | 60 fps guest / ≥ 30 fps host on a mid phone; full run 8–12 min with 1 and with 4+ players; no console errors in e2e. |
-| **M5** | Art pass: Blender low-poly models → isometric sprite sheets (8 facings, stepped animation) replacing placeholders; final audio mix. | Visual review by owner; no placeholder sprites left in the main path. |
+| #         | Deliverable                                                                                                                                                                                                                                                  | Exit check (numbers, not vibes)                                                                                                                                         |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **M0** ✅ | Vite+ + Solid 2 scaffold, placeholder game canvas, CI, Pages deploy, PR preview workflow (done 2026-12-29; `vite-plus` is a project devDependency and `base: "./"` serves root, previews and local preview from one build)                                   | CI green on a PR; preview URL loads; production URL loads after merge; preview removed after close.                                                                     |
+| **M1**    | Single-device run loop with placeholder art: procedural legs, movement, camera, snowball, Snow Fleas, heat drain + radial storm + cold stages, campfires/shelters, igloo interior (offers, chest, exit timer, collapse), 3 legs, boss, results, lobby start. | Automated sim test plays a full run from seed to `results(victory)` without crashing; heat math unit tests match the formulas; a human completes a run in **8–12 min**. |
+| **M2**    | Depth & juice: all 18 items + 4 weapons + 3 set bonuses, Heat Thief + Heat Motes, Shaman, chests, downed/thaw/carry/frostbite, indicators, whirl of weather/FX (aurora, snow, wind, collapse, roar), audio pass 1.                                           | Unit tests for every item effect, set bonus, frostbite, thaw/carry, offers/swap, chest, exit timer; every SFX trigger fires once (event test).                          |
+| **M3**    | Multiplayer + mobile: lobby, link + QR, Trystero host/guest, binary snapshots + interpolation, local multi-controller + split view, touch controls (landscape), room cap 6, disconnect/rejoin/kick, host-left, Playwright 2-context smoke.                   | 2 browser contexts join and finish a leg in CI smoke; manual: 1 phone + 1 PC play a full run; 7th joiner rejected; host-leave modal appears.                            |
+| **M4**    | Balance, performance, playtest fixes, docs; optional Blender sprite-sheet art pass if approved.                                                                                                                                                              | 60 fps guest / ≥ 30 fps host on a mid phone; full run 8–12 min with 1 and with 4+ players; no console errors in e2e.                                                    |
+| **M5**    | Art pass: Blender low-poly models → isometric sprite sheets (8 facings, stepped animation) replacing placeholders; final audio mix.                                                                                                                          | Visual review by owner; no placeholder sprites left in the main path.                                                                                                   |
 
 ---
 

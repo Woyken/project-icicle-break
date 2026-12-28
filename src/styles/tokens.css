@@ -1,0 +1,38 @@
+:root {
+  color-scheme: dark;
+
+  /* Blue-hour aurora palette (docs/spec.md §8) */
+  --night-950: #040816;
+  --night-900: #060a1c;
+  --night-800: #0b1230;
+  --night-700: #0d1330;
+  --night-600: #141d47;
+  --night-500: #18224f;
+  --night-400: #1d2a5c;
+  --night-300: #27356b;
+
+  --snow: #c7d6f5;
+  --snow-bright: #eaf3ff;
+  --snow-muted: #8ea6dc;
+
+  --aurora-teal: #4be0c0;
+  --aurora-violet: #9b6bff;
+  --aurora-pink: #ff7ad9;
+
+  --fire: #ffb347;
+  --fire-deep: #ff7a2f;
+  --glow: #ffe08a;
+  --frozen: #7fd8ff;
+
+  --text: #eaf1ff;
+  --text-muted: #aebce0;
+  --text-dim: #7f92c2;
+
+  --card: rgba(13, 19, 48, 0.72);
+  --card-line: rgba(142, 166, 220, 0.22);
+  --card-line-strong: rgba(142, 166, 220, 0.42);
+
+  --font-body: system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono:
+    ui-monospace, "Cascadia Code", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+}
