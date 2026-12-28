@@ -1,10 +1,11 @@
 # Project Icicle Break — Requirements
 
-Status: **DRAFT — requirement gathering (round 4)**
+Status: **DRAFT — requirement gathering (round 5)**
 Last updated: 2026-12-28
 
 This document is the single place where agreed requirements live. Anything not
-listed under "Settled decisions" is still open.
+listed under "Settled decisions" is still open. Round 5 is the last planned
+question round; after it we freeze `docs/spec.md` and scaffold.
 
 ---
 
@@ -16,141 +17,162 @@ listed under "Settled decisions" is still open.
 |---|----------|-------|
 | D1 | Browser game, co-op, working title **Project Icicle Break**. | |
 | D2 | Repo is **public**: `github.com/Woyken/project-icicle-break`, default branch `main`. | |
-| D3 | Shipping is **GitHub Pages**, deployed by **GitHub Actions on merge to `main`**. PR preview deployments wanted. | Preview mechanism proposed in R4-13. |
-| D4 | **pnpm**, **latest Node**, **Vite 8** (+ its official tooling), TypeScript, **Solid 2.0** UI. | Tooling picked fresh for this project (not copied from `find-me-home`). See R4-13 proposal. |
-| D5 | **Mobile is a must**: landscape only, touch controls (virtual stick + interact button). | |
-| D6 | **No game server.** Gameplay traffic is **WebRTC P2P via Trystero 0.27.x**. Public relays only for signaling; **no TURN**, best-effort. | Add `turnConfig` later if real players hit strict NATs. |
+| D3 | **GitHub Pages**, deployed by GitHub Actions on merge to `main`. PR previews on the `gh-pages` branch under `/pr-preview/pr-<N>/`, removed when the PR closes. Required CI checks on `main`. URL `https://woyken.github.io/project-icicle-break/` (no custom domain for now). | |
+| D4 | Toolchain is **Vite+** (global `vp` 1.12.0: Vite 8 + Rolldown, Vitest 5, Oxlint, Oxfmt, Vite Task) — `vp create / install / dev / check / test / build`; **Solid 2.0** via `@solidjs/vite-plugin` 3, TypeScript 7, pnpm 12, Node 26. One `vite.config.ts` configures dev, build, test, lint and format. Playwright is used separately for browser e2e. | Vite+ was installed globally by the owner. No separate oxlint/oxfmt/vitest configs needed. |
+| D5 | **Mobile is a must**: landscape only, touch controls (left stick + interact). One local player per touch device. | |
+| D6 | **No game server.** Gameplay traffic is **WebRTC P2P via Trystero 0.27.x**; public relays only for signaling; **no TURN**, best-effort. Open-to-link rooms (random join id, no PIN by default), `maxUsers: 6`, verified host via `roles({selfAsAdmin: true})`, unique `appId` `woyken/project-icicle-break`. | Add `turnConfig` later if real players hit strict NATs. |
 | D7 | One **host** device runs the authoritative simulation. Host leaving ends the match. Join is **lobby-only**. | |
 | D8 | **Up to 6 players total** per match; players may join from another device or on the same device. Join via **link with join id** or its **QR code**. | |
-| D9 | **In-house**, renderer-agnostic TypeScript simulation. For v0: **pure host-authoritative**, no prediction, no rollback. Main-thread sim. Guests send input; host broadcasts full world state; guests interpolate. | |
+| D9 | **In-house**, renderer-agnostic TypeScript simulation. For v0: **pure host-authoritative**, no prediction, no rollback, main-thread sim. Guests send input; the host broadcasts the full world state; guests interpolate. Written fixed-timestep with seeded RNG and no rendering/network imports, but cross-machine bit-determinism is not required. | |
 
 ### Gameplay
 
 | # | Decision | Notes |
 |---|----------|-------|
 | D10 | **Cooperative** survivor-like auto-shooter. Vampire-Survivors-style movement: the player only steers; attacks auto-aim and auto-fire. | |
-| D11 | **Run structure:** procedural snowfield. Party searches for the next hidden igloo (no UI marker). **Trek ≈ 30 s** for the prototype. The further the party gets from the next igloo, the harsher the storm — more heat loss and stronger visual cues (snow, wind, frost). If the party runs out of heat before reaching an igloo, the **run is dead**. | |
-| D12 | **All penguins must reach the igloo.** Those who don't (frozen, left behind, disconnected) faint and respawn at the igloo **with a debuff for the next leg** (debuff mechanic TBD, options in R4-5). | |
-| D13 | **Igloo interior:** all penguins are placed in a room; one penguin opens a chest; items appear **in front of each penguin**; each penguin may take **only 1 item**. No cold/enemies inside. When everyone is ready, all penguins stand at the exit to trigger it. | Confirm number of offers per penguin (R4-3). |
-| D14 | **Leaving destroys the igloo:** heavy wind animation tears it down. After **igloo 3 is destroyed, the boss appears** (maybe it is what destroys it) — that boss fight is the end of the prototype. | Boss encounter details TBD (R4-7). |
-| D15 | **Cold is the only health bar**, one meter per penguin. Outside, heat drains continuously. Blizzard intensity = **global ramp over time + step up each igloo + harsher the further from the next igloo**. | Numbers in R4-6. |
-| D16 | **Warmth sources:** **campfires** (permanent, stationary; enemies never enter their radius; slow heat regen) and **shelters** (slow heat regen; enemies *can* come in). The igloo restores heat. | |
-| D17 | **Enemies** only target penguins and **steal heat** on hit. They start slow, few, and ramp with **time + igloo stage**. Prototype roster: **3 types + boss** — Snow Flea, Heat Thief, Snowman/Ice Shaman (roster approved; strawman stats in §3). Spawn **at a fixed world radius around each penguin** (option b); **no cap** (safety ceiling proposed in R4-8). No player-count difficulty scaling in prototype. | |
-| D18 | **Attack:** starting weapon is a snowball throw with a bend → pack → throw animation; it never slows movement. A **weapon in the hands slot replaces** the snowball attack; other attack items fire **alongside** the snowball. | |
-| D19 | **Upgrades are per penguin.** Items lie on the ground; walking over one enlarges it and shows its description; the player presses **interact** to pick it up. Sources: igloo reward (one per penguin) + **optional chests that sometimes appear in shelters** (first come, first served). | |
-| D20 | **Equipment:** slots **head, neck, hands, body, feet**; one item per slot; equipped items are visible on the penguin model. Items carry a **type**; wearing **2 items of the same type** grants that type's set bonus (2-piece only). Draft catalog in §2. | |
-| D21 | **Freezing & carrying:** 0 heat → **downed**. A teammate can thaw a downed penguin — **once per igloo, per penguin** (count resets at every igloo). A second freeze in the same leg → **frozen solid**: cannot be thawed, must be **carried** by a teammate (one carrier at a time; carrier is slowed but can still attack). A carried penguin counts as properly reached, gets items and respawns normal. A penguin who does not reach the igloo (not thawed, not carried, disconnected) respawns there with the faint debuff. Disconnected penguins follow the same rules. | |
-| D22 | **Camera:** isometric 2D view. Local penguins on the same device share a camera near their centre; when they move apart the view **smoothly splits** and they can roam freely. **No leash wall or distance limit** in the prototype. Remote players each have their own camera; remote penguins are only visible when on screen, not followed. | |
-| D23 | **Awareness:** normally no off-screen indicators. When a teammate is frozen, a small frozen icon appears on the screen edge pointing toward them (small when far, larger when close). | Whether "frozen" includes downed (first freeze) — R4-11. |
-| D24 | **Input:** up to 6 penguins total; keyboard **WASD** (one player per keyboard) + **gamepads** for additional local players; mobile touch (stick + interact). Landscape only. | |
-| D25 | **Look:** 2D sprite-based isometric graphics whose sprites come from **low-poly models with pixelated textures**; no screen-space pixelation filters; deliberately jagged/stepped animation. Cute, quirky, consistent. | Renderer proposal (PixiJS 8) in R4-12. |
-| D26 | **Audio is in scope:** simple low-bit tune and sound effects. | Format TBD (R4-12). |
+| D11 | **Run structure:** procedural snowfield; party searches for the next hidden igloo (no UI marker). **Trek ≈ 30 s** for the prototype. The storm and heat loss grow **harsher the further the party is from the next igloo**, on top of a global time ramp and a per-igloo step-up; visual cues intensify with it. The party starts each leg at the wreck of the previous igloo. Next igloo is placed in a random direction ~30 s away; 2–4 campfires and 1–2 shelters (one may hold a chest) lie in between. | |
+| D12 | **All penguins must reach the igloo.** Those who don't (downed and un-thawed, frozen solid and un-carried, disconnected) **faint**: they respawn at the igloo with the **Frostbite** debuff (D21) for the next leg. | |
+| D13 | **Igloo interior:** a small safe walkable room in the same isometric view (no drain, no enemies). Any penguin opens the chest with interact. **3 personal item offers** appear in front of each penguin; each penguin picks **1**; picking makes the other two disappear; unpicked offers vanish when the exit fires; picking an item for an occupied slot drops the old item on the ground. **Exit rule:** all penguins at the exit → exit fires immediately. If **more than half** of the penguins stand at the exit, a **10 s countdown** starts; all arriving before it expires fires the exit immediately; at 0 the exit fires with whoever is there, absentees faint with Frostbite. Carried penguins count when their carrier stands in the exit zone. | Timer cancel behaviour → R5-5. |
+| D14 | **Leaving destroys the igloo** (heavy-wind animation). After **igloo 3 is destroyed, the boss appears at the wreck**; the boss fight is the end of the prototype. **Victory → results → lobby** (same room, new run). | Boss arena details → R5-7. |
+| D15 | **Cold is the only health bar**, one meter per penguin, with **visual-first feedback** (shivering, icy tint, frost crust, breath, screen-edge frost) instead of heavy HUD. No items modify max heat for now (maybe later). Outside, heat drains continuously at a rate driven by global storm ramp × per-igloo intensity × distance-from-igloo factor. | Exact HUD readout → R5-1. |
+| D16 | **Warmth sources:** **campfires** (permanent, stationary; enemies never enter their radius; slow heat regen) and **shelters** (slow heat regen; enemies *can* enter). The igloo restores heat. | |
+| D17 | **Enemies** target penguins and **steal heat** on hit; hits also **knock back**; **no slow effects for now**. They avoid campfires. Prototype: **3 types + boss** (Snow Flea, Heat Thief, Snowman/Ice Shaman, Boss Colossus; see §3.2). Spawn on a **fixed world-space ring around each penguin** (not view-based, devices do not report view size). Design has **no enemy cap**; ramp keys off **time + igloo stage**. No player-count difficulty scaling in the prototype. | Technical safety ceiling/far-despawn assumed as implementation safeguard (R5 optional confirm). |
+| D18 | **Attack:** starting weapon is a snowball throw with bend → pack → throw animation; never slows movement. **Weapons in the hands slot replace** the snowball attack; other attack items fire **alongside** it. **"Pierce" applies to every attack** (not snowball-only). The Flurry 2-piece is generalised to "every 5th attack launches two extra copies". | Extra weapons → R5-3. |
+| D19 | **Upgrades are per penguin.** Items lie on the ground; walking over enlarges the item and shows its description; pressing **interact** picks it up. Sources: igloo offers + optional **shelter chests** (first come, first served). Igloo offers: 3 personal offers, **at least one always for an empty slot**, the others favour empty slots but may target a filled slot. Duplicates allowed. Picking into a filled slot drops the old item on the ground; other offers disappear. Two set bonuses can be active at once (2+2+1). | Chest contents → R5-4. |
+| D20 | **Equipment:** slots **head, neck, hands, body, feet**; one item per slot; equipped items are visible on the penguin model. Items carry a **type**; wearing **2 items of the same type** grants that type's set bonus (2-piece only). Draft catalog in §3.1. | |
+| D21 | **Frostbite (faint debuff):** for the next leg the penguin's maximum heat is reduced by **25 %** — the top quarter of the meter is frozen/cracked and locked. Clears at the next igloo. | |
+| D22 | **Freezing & carrying:** 0 heat → **downed**. A teammate thaws a downed penguin; **once per igloo per penguin** (counter resets at every igloo). Second freeze in the same leg → **frozen solid** (cannot be thawed). A frozen penguin must be **carried** to the igloo: one carrier at a time; carrier is slowed but can still attack. A carried penguin counts as properly reached, gets items and respawns normal. Disconnected penguins follow the same rules. | |
+| D23 | **Camera:** isometric 2D. Each device has its own camera following the local penguins' centre; when local penguins move apart the view **smoothly splits** so each can move freely; **no leash wall or distance limit** in the prototype. Remote players have their own cameras; remote penguins are only visible in-world when on screen. | Split thresholds picked by agent in spec. |
+| D24 | **Awareness:** no off-screen indicators normally. When a teammate is **downed** or **frozen solid**, an indicator of that **state** (two distinct icons/colours) appears at the screen edge pointing toward them; smaller when far, larger when close; per local viewport; hidden when the penguin is on screen or being carried. | Icon art and exact sizing in spec. |
+| D25 | **Input:** keyboard **WASD** + interact (`E` or `Space`), one keyboard player; **gamepads** for local players (left stick / D-pad move, South/A button interact); up to 6 local penguins on one device via controllers; touch on mobile = one local player (stick + interact). Controllers/touch also navigate lobby UI. | R5-8. |
+| D26 | **Look:** 2D sprites rendered from **low-poly models with pixelated textures**, isometric; no screen-space pixelation filter; stepped/jagged animation; cute, quirky, consistent. Art direction is invented by the agent and selected by the owner from options. Placeholder sprites first; real sprite sheets later via Blender (MCP available). | Mood options → §3.3, R5-2. |
+| D27 | **Audio:** small bundled audio files (chiptune-style loops + SFX), concepts presented for pick-and-choose. | Track/SFX list in spec. |
 
-## 2. Game vision (owner's brief, consolidated)
+## 2. Game vision (consolidated)
 
-A co-op ice-themed survivor-like. Up to six cute, quirky penguins wander a
-procedural snowfield looking for a hidden igloo. Everything outside is cold:
-heat drains faster the harsher the blizzard and the further the party strays
-from the next igloo, and enemies that touch a penguin steal heat. Campfires
-(which enemies refuse to enter), shelters and igloos restore warmth. Penguins
-auto-aim and auto-throw snowballs while the player only steers. Ghost-white
-snow, heavier wind and frost creeping over the screen point the way. When a
-penguin freezes it goes down, can be thawed once per igloo, and the second time
-freezes solid and must be carried to shelter. Inside the igloo one penguin
-opens a chest, everyone picks one item from those laid out in front of them,
-and when all stand at the exit the wind tears the igloo apart. After the third
-igloo, the boss arrives.
+A co-op ice-themed survivor-like. Up to six cute, quirky penguins search a
+procedural snowfield for hidden igloos. Heat is the only health: it drains
+faster the harsher the blizzard and the further the party strays from the next
+igloo, and enemies that touch a penguin steal heat and knock them back.
+Campfires (which enemies refuse to enter), shelters and igloos restore warmth.
+Penguins auto-aim and auto-throw snowballs while players only steer. The storm
+itself is the compass: snow, wind and frost intensify the wrong way and ease
+as you close in. Freeze once and a teammate can thaw you; freeze twice in one
+leg and you are an ice block to be carried. Inside the igloo a chest opens,
+everyone chooses one of three items laid out in front of them, and when the
+party gathers at the exit the wind tears the igloo apart. After the third
+igloo the boss arrives. Win or wipe, it's back to the lobby for another run.
 
-## 3. Draft catalog & strawmen (for review — not final)
+## 3. Draft catalogs & options (for review)
 
-### 3.1 Equipment catalog (draft by agent, for the owner to edit)
+### 3.1 Equipment catalog (v2 draft)
 
-Rules: 3 sets × 5 slots = 15 items for the first playable. One item per slot.
-Hand items marked **weapon** replace the snowball attack; other attack items
-fire alongside it. Numbers are first-pass placeholders. Every penguin can have
-at most one 2-piece bonus per set; with 5 slots a penguin could hold two
-2-piece bonuses plus one stray item (confirm in R4-9).
+18 items: 3 sets × 5 slots + one extra weapon option per set. One item per
+slot; hand items marked **weapon** replace the snowball. Numbers are first-pass.
 
-**Set: Warm** — "keep the cold out" (orange/red knitwear). 2-piece **Toasty**: heat drain −20 %.
+**Set: Warm** — 2-piece **Toasty**: heat drain −20 %.
 
-| Slot | Item | Effect | On-model look |
-|---|---|---|---|
-| Head | Bobble Beanie | Heat drain −8 % | Orange knit hat with white bobble |
-| Neck | Warm Scarf | Heat drain −10 % | Long red-striped scarf with a tail |
-| Hands | Wool Mittens | Snowballs +30 % size | Chunky cream mittens |
-| Body | Chunky Sweater | Heat recovery +25 % | Forest-green cable-knit sweater |
-| Feet | Toasty Slippers | Heat recovery +15 % | Fluffy lined slippers |
-
-**Set: Frost** — ice attacks (blue crystalline). 2-piece **Deep Freeze**: all your attacks chill enemies (25 % slower for 1.5 s; half effect on boss).
-
-| Slot | Item | Effect | On-model look |
-|---|---|---|---|
-| Head | Ice Crown | Icicle attacks +30 % fire rate | Jagged blue ice tiara |
-| Neck | Icicle Necklace | Auto-fires a piercing icicle at the nearest enemy every ~1.5 s alongside snowballs | Pendant of small icicles |
-| Hands | Frostbite Gauntlet (**weapon**) | Replaces snowball with a fan of 3 short-range ice shards | Big crystal-knuckled glove |
-| Body | Glacier Vest | Your attacks slow enemies 20 % for 1 s | Icy shoulder plates |
-| Feet | Ice Skates | Movement speed +15 % | Little silver skates |
-
-**Set: Flurry** — snowball throwing (cyan/white). 2-piece **Blizzard Volley**: every 5th throw is a fan of 3 snowballs.
-
-| Slot | Item | Effect | On-model look |
-|---|---|---|---|
-| Head | Trapper Cap | Throw rate +15 % | Fur-lined ushanka |
-| Neck | Snowflake Charm | Snowballs pierce +1 enemy | Silver snowflake pendant |
-| Hands | Pitching Glove | Throw rate +25 % | Bright-red mitt |
-| Body | Snowman's Coat | Snowballs +25 % damage and knockback | Puffy white coat |
-| Feet | Springy Snowshoes | Movement speed +10 % | Racket-style snowshoes |
-
-### 3.2 Enemy strawman (first-pass)
-
-| Enemy | Role | Behaviour (draft) |
+| Slot | Item | Effect |
 |---|---|---|
-| **Snow Flea** | Basic swarm | Slow melee chaser, packs of 3–5, dies in ~2 snowballs, contact steals a small amount of heat. |
-| **Heat Thief** | Fast harasser | Faster than a penguin; latches on and steals a big chunk of heat, then flees briefly; if killed quickly the heat drops back as a pickup. |
-| **Snowman / Ice Shaman** | Ranged area control | Slow, keeps distance, lobs frost projectiles that steal some heat and slow the target briefly. |
-| **Boss: Colossus** (yeti / walrus / snow golem) | Finale after igloo 3 | Large heat pool; charges, ground-slam shockwave, summons adds, blizzard aura; stealing heat is its damage. Defeat = victory screen; party wipe = run dead. |
+| Head | Bobble Beanie | Heat drain −8 % |
+| Neck | Warm Scarf | Heat drain −10 % |
+| Hands | Wool Mittens | Snowballs +30 % size |
+| Hands (alt) | **Hot Skillet** (weapon) | Heavy melee arc bonk around you, strong knockback, slower swing |
+| Body | Chunky Sweater | Heat recovery +25 % |
+| Feet | Toasty Slippers | Heat recovery +15 % |
 
-### 3.3 Faint debuff options (pick one in R4-5)
+**Set: Frost** — 2-piece **Deep Freeze**: all your attacks chill enemies (25 % slower for 1.5 s; half on boss).
 
-- **(a) Frostbite** — next leg your maximum heat is reduced by 25 % (top quarter of the meter is frozen/cracked and locked). Clears at the next igloo. *Recommended: visible on the HUD and easy to understand.*
-- **(b) Numb Flipper** — one random equipped item's effect is disabled for the next leg (still worn, shown greyed out). Clears at the next igloo.
-- **(c) Shaken** — next leg starts at 60 % heat and heat recovery is 30 % weaker until the next igloo.
+| Slot | Item | Effect |
+|---|---|---|
+| Head | Ice Crown | Icicle attacks +30 % fire rate |
+| Neck | Icicle Necklace | Auto-fires a piercing icicle at the nearest enemy every ~1.5 s alongside snowballs |
+| Hands | **Frostbite Gauntlet** (weapon) | Replaces snowball with a short-range fan of 3 ice shards |
+| Hands (alt) | **Frozen Fish** (weapon) | Thrown fish boomerang: flies out, pierces everything, returns to you |
+| Body | Glacier Vest | Your attacks slow enemies 20 % for 1 s |
+| Feet | Ice Skates | Movement speed +15 % |
 
-## 4. Open questions — round 4
+**Set: Flurry** — 2-piece **Blizzard Volley**: every 5th attack launches two extra copies in a small fan.
 
-- **R4-1. World geometry & storm gradient.** Is the storm intensity radial around the *next* igloo (closer = calmer, further = harsher in every direction), on top of the global time ramp and per-igloo step-up? Is the snowfield effectively endless with a lethal far zone, or a bounded map? "Run dead" = whole party fails, score/result screen, back to lobby — confirm. Any solid obstacles/collisions (rocks, trees, ice ponds, cliffs) or just flat snow with decoration?
-- **R4-2. Procedural layout.** Proposal: party starts at the wreck of the previous igloo; the next igloo is placed in a random direction ~30 s walk away; 2–4 campfires and 1–2 shelters (one may hold a chest) are scattered in between; the world outside is open snowfield. Host generates the layout from a random seed. After igloo 3 is destroyed the boss appears on the spot (arena around the wreck?) — or does it chase the party? Are there campfires during the boss fight?
-- **R4-3. Igloo interior & exit.** Confirm it is a small walkable, safe room (no drain, no enemies) rendered in the same isometric view. Who opens the chest — any penguin via interact? In front of each penguin: how many items to choose from (3?), and are they personal (only that penguin can take them)? What happens to unpicked items when the exit is triggered — vanish? Can a penguin leave before choosing? Exit triggers only when **every** penguin stands in the exit zone; carried penguins count; what about AFK players (timeout or host can start anyway)?
-- **R4-4. Reaching vs fainting.** Confirm the condition: a penguin is counted as "not reached" when the rest enter while it is downed (not thawed), frozen solid (not carried), or disconnected. Mechanically: does each penguin walk into the igloo doorway, and the interior loads once no able penguin is left outside? Solo run: always reaches.
-- **R4-5. Faint debuff** — pick (a) Frostbite, (b) Numb Flipper, (c) Shaken from §3.3, or describe another.
-- **R4-6. Heat numbers direction.** Sanity check for first tuning: max heat 100; baseline outside drain ~2.5/s (40 s from full), rising with global storm ramp and per-igloo step; radial distance multiplier starts at 1 near the igloo and climbs sharply 30–40 s away; standing in a campfire radius regenerates ~8/s, in a shelter ~5/s; enemy contact steals 5–20 heat per hit. Are max-heat items allowed (currently only drain, recovery, attack, speed are modified)? Should the HUD show a thermometer/wind-strength cue beyond the visual storm?
-- **R4-7. Enemy mechanics sign-off.** Review §3.2: are those HP/speed/behaviour roles right? Does a hit besides stealing heat also knock back or slow the penguin? Do enemies collide with penguins/each other? Is one hit from a Snow Flea meant to be a big deal or chip damage? Boss: arena, phases, adds, wipe = run dead, win = victory screen (and back to lobby). What fiction/names do you want for the boss and the Ice Shaman — or should I theme them and you veto?
-- **R4-8. Spawning & performance.** "No cap" on enemies is noted; on a phone host simulating 6 players, unbounded enemies will eventually kill the tab. Proposal: the design has no cap, but an emergency ceiling (e.g. 300 live enemies) and despawn of enemies far from every penguin. The spawn radius must exceed the largest device view so enemies appear "outside the screen" — devices report their view size to the host. Acceptable?
-- **R4-9. Item rules.** Igloo offers: 3 personal items per penguin, drawn from the 15-item pool, never offering a slot the penguin already filled? Unpicked items vanish on exit. Chests in shelters: one random item from the pool, first-come-first-served; picking it swaps out the item in that slot (old one drops on the ground) or is blocked if the slot is full? Can two set bonuses be active at once via 2+2+1? Should items be unique (no duplicates in the same slot across the party) or can duplicates appear?
-- **R4-10. Inputs & split view.** Keyboard: WASD + interact key (E or Space) — one keyboard player only, correct? Gamepads: left stick/dpad move, A/South interact; up to 6 controllers; controller/touch also drives lobby UI? Split view: threshold in screen-widths, vertical or horizontal cut depending on relative positions, merges back smoothly; how should 3+ local penguins split (recursive splits like LEGO games)? Is there a practical maximum of local penguins per device (e.g. 2–4) or literally 6 on one TV?
-- **R4-11. Frozen indicator details.** Show the edge icon only for **frozen solid** (second freeze) or also for **downed** (first freeze, needs thawing)? In split view, does each local viewport show its own edge icons? Does the icon disappear while the frozen penguin is being carried (i.e., picked up)? Any sound cue?
-- **R4-12. Art & audio plan.** Confirm 2D sprite rendering with **PixiJS 8** (WebGL batched sprite renderer) instead of runtime 3D — sprites would normally be pre-rendered from low-poly models in Blender (one sheet per facing direction, 8 directions) with stepped frames. For the prototype, start with simple generated placeholder sprites so gameplay is not blocked, then swap in real sprite sheets in a later art iteration. OK? Do you have reference images/art direction, or should I invent the palette and look for sign-off? Audio: synthesized in-browser via Web Audio (chiptune, zero asset files) or small generated audio files? One exploration loop, one igloo-interior loop, one boss loop + SFX (snowball throw/hit, freeze, thaw, pickup, chest, wind, igloo break, boss roar, UI)? 
-- **R4-13. Tooling & delivery proposal (object now or accept).** pnpm 12, Node 26 pinned (`.nvmrc` + `engines`), Vite 8 + `@solidjs/vite-plugin` 3, solid-js 2.0.6, TypeScript 7, **PixiJS 8** renderer, Trystero 0.27 + `qrcode`, plain CSS with design tokens (no Tailwind unless you want it); Vitest 5 for sim/unit tests, Playwright for browser/e2e, oxlint + oxfmt. GitHub Actions: on PR → typecheck, lint, unit tests, build, Playwright smoke, deploy preview to `gh-pages` under `/pr-preview/pr-<N>/` (rossjrw/pr-preview-action), remove preview on close; on merge to `main` → deploy production to root. Required status check on `main`. Default Pages URL `https://woyken.github.io/project-icicle-break/` (custom domain?). Open-to-link rooms with random join id (no PIN) unless you want one.
-- **R4-14. Scope & run length check.** With 30 s treks, 3 igloo visits, and the boss, a full run is roughly 8–12 minutes. Is that the intended prototype length? Confirm solo play (1 penguin, host only) works under the same rules. After the boss: victory screen → back to lobby (same room) for a new run?
+| Slot | Item | Effect |
+|---|---|---|
+| Head | Trapper Cap | Attack rate +15 % |
+| Neck | Snowflake Charm | **All** your attacks pierce +1 enemy |
+| Hands | Pitching Glove | Attack rate +25 % |
+| Hands (alt) | **Slush Slinger** (weapon) | Fast 3-pellet cone, shorter range |
+| Body | Snowman's Coat | Snowballs +25 % damage and knockback |
+| Feet | Springy Snowshoes | Movement speed +10 % |
 
-## 5. Research notes (for reference, not decisions)
+### 3.2 Enemy strawman (agent-picked, tune in playtest)
+
+| Enemy | Role | Draft behaviour |
+|---|---|---|
+| **Snow Flea** | Basic swarm | Slow chaser (~55 % penguin speed), packs of 3–5, ~2 snowballs to kill. Contact: −6 heat + small knockback. Appears from the start. |
+| **Heat Thief** | Fast harasser | ~125 % penguin speed, ~4 snowballs. Latches on: steals 15 heat, then flees ~2.5 s; killed while fleeing → drops a Heat Mote that restores 10 heat when picked up. |
+| **Snowman / Ice Shaman** | Ranged pressure | Slow (~50 %), ~8 snowballs, keeps 6–8 tiles away, lobs a frostball every ~2.5 s: −10 heat + knockback (no slow). |
+| **Boss: Colossus ("Big Frost", yeti)** | Finale at igloo 3 wreck | Large health pool (tuned). Charge with 1 s telegraph (−20 heat + big knockback), ground-slam shockwave ring (−12 heat + knockback), summons 3 Snow Fleas + 1 Heat Thief every ~15 s, blizzard roar doubles heat drain for 5 s. Wipe = run dead; win = victory screen → lobby. |
+
+### 3.3 Art direction options (pick one in R5-2; details can be mocked up later)
+
+- **A. Blue-hour aurora** — deep indigo snow, teal/violet aurora ribbons, campfire pools of warm orange; mysterious, cosy, "night expedition".
+- **B. Overcast polar noon** — pale icy blues and whites, soft grey-blue shadows, saturated red/orange accents on scarves and fire; bright, clean, toy-like.
+- **C. Storybook dusk** — plum and pink snow, golden igloo windows, chunky silhouette shapes; whimsical fairytale mood.
+
+All three keep low-poly forms, pixelated textures, stepped animation and the
+cute-but-quirky tone. Placeholder sprites come first; the chosen direction
+drives the Blender sprite-sheet pass.
+
+## 4. Open questions — round 5 (final)
+
+- **R5-1. Cold readability vs "less HUD".** Pick:
+  - (a) **Pure visual**: 4 penguin stages (comfortable → shivering + breath puffs → blue tint, strong shiver → heavy frost crust) + frost creeping in from the screen edges for each local viewport. No bars anywhere.
+  - (b) **Visual + fading meter**: same visuals, plus a tiny per-penguin cold bar that fades in only when heat drops below ~60 % and fades away when warm.
+  - (c) Corner HUD bars as well.
+  Also: inventory/set-bonus visibility — persistent small strip of the 5 slots + set pips, or only a tap/button overlay? (Default: small strip with set pips.)
+- **R5-2. Art direction.** A, B or C from §3.3 (or "mix X+Y")?
+- **R5-3. Extra weapons.** Add **Hot Skillet** (Warm), **Frozen Fish** (Frost), **Slush Slinger** (Flurry)? All three, a subset, or different fantasy (e.g. something else for one set)? Confirm the generalisations: pierce works for all attacks; Flurry 2-piece = every 5th attack fires two extra copies.
+- **R5-4. Chest contents.** A shelter chest opens into how many items? Default: **2 random items** dropped on the ground, first-come-first-served, same pick-up/swap rule (old item drops). Or should a chest also give each penguin a personal choice?
+- **R5-5. Exit countdown details.** Confirm: all at exit → instant; strict majority (> half) at exit starts the 10 s countdown; everyone arriving before 0 → instant; at 0 → exit with whoever is there; absentees faint (+Frostbite). Once started, does the countdown **keep running** even if penguins step off the exit, or pause/cancel? Default: keeps running. A penguin may choose zero items, correct?
+- **R5-6. Run dead / wipe definition.** Run is dead when **no penguin can act any more** (every penguin is downed or frozen solid), or when the boss wipes the party → results screen ("Wiped") → lobby. A single still-active penguin keeps the run alive and can thaw/carry the rest. Confirm.
+- **R5-7. Boss arena.** Default: when igloo 3 is destroyed the boss erupts from the wreck; the fight is confined to a circular arena (~1.5 screens across) ringed by a blizzard wall that neither penguins nor boss cross; **2 campfires** sit at opposite edges; adds spawn inside the arena. OK?
+- **R5-8. Local co-op caps.** Up to 6 penguins on one device with controllers (dynamic recursive split, though 3+ panes get small); touch device = 1 local penguin; keyboard = 1 local penguin. Extra local player joins the lobby by pressing a button on their controller ("Penguin 2", renameable). OK?
+- **R5-9. Results screen.** Minimal: "Victory!" or "Wiped" + run time + igloos reached + maybe kills; button back to lobby. OK, or more stats desired?
+
+## 5. Resolved defaults picked by the agent (R4 "pick anything")
+
+- **World (R4-1):** storm intensity is radial around the next igloo (calm close, harsh far in every direction) × global time ramp × per-igloo step. Snowfield is effectively endless with a lethal far zone; no hard map edge; "run dead" → results → lobby (D14/R5-6). Sparse solid circular obstacles (rocks, snow-laden pines, ice boulders) are placed by the generator, kept clear of the igloo, campfires and shelters.
+- **Boss (R4-2):** appears at the wreck of igloo 3 in an arena (R5-7); two edge campfires.
+- **Shelter (R3-5):** a small windbreak hut / snow cave nook — regen like a slow campfire, but enemies may enter; one may contain a chest.
+- **Inputs & split view (R4-10):** keyboard WASD + `E`/`Space`; gamepad left stick / D-pad + South/A; touch stick + interact. Split view: each local penguin cluster gets a viewport; split starts when local penguins separate beyond ~0.8 of the view span along an axis, merges back below ~0.6; axis = the dominant separation direction; recursive binary split for 3+ local penguins; smooth animated transitions. Exact numbers frozen in `docs/spec.md`.
+- **Spawning (R4-8):** fixed world-space spawn ring around each penguin; no design cap; implementation keeps an emergency ceiling (~300 live) and despawns enemies very far from every penguin.
+- **Audio (R4-12):** small audio files generated/synthesised locally (chiptune-style loops: exploration, igloo interior, boss; SFX: snowball throw/hit, icicle, melee bonk, enemy hit/death, freeze, thaw, pickup, chest, exit wind, igloo collapse, boss roar, UI move/confirm).
+- **Art (R4-12):** placeholder sprites for the first playable; Blender (MCP) sprite sheets in a later art pass.
+
+## 6. Research notes (for reference, not decisions)
 
 ### Trystero (0.27.x)
-- `joinRoom({appId, use: [roles({selfAsAdmin: true})], maxUsers: 6, password?}, roomId)`; `appId` must be unique (use `woyken/project-icicle-break`).
+- `joinRoom({appId, use: [roles({selfAsAdmin: true})], maxUsers: 6}, roomId)`; unique `appId`: `woyken/project-icicle-break`.
 - Default signaling over public **Nostr** relays (redundancy 5); alternatives: MQTT, BitTorrent, ws-relay, Supabase, Firebase.
-- `makeAction` for inputs/snapshots; `roles()` gives the host a cryptographically verified admin identity; `maxUsers` caps the room; `onError` codes include `room-full`, `peer-connect-failed`.
-- STUN included (Google + Cloudflare), no TURN by default; best-effort accepted.
+- `makeAction` for inputs/snapshots; `roles()` verifies host authority; `maxUsers` caps the room; `onError` codes include `room-full`, `peer-connect-failed`.
+- STUN included (Google + Cloudflare), no TURN by default.
 - Same browser profile tabs share one `userId`; test with private windows or `identity: 'none'`.
 
-### Candidate libraries (checked on npm, 2026-12-28)
-- pixi.js 8.24.0 · solid-js 2.0.6 · @solidjs/vite-plugin 3.0.1 · vite 8.4.6 · trystero 0.27.0 · qrcode 1.5.4 · typescript 7.1.2 · vitest 5.1.2 · oxlint 1.100.0 · three 0.188.0.
+### Vite+ (global `vp` 1.12.0, installed 2026-12-24)
+- One `vp` binary: `vp create`, `vp install`, `vp dev`, `vp check` (Oxfmt + Oxlint + type-check), `vp test` (Vitest 5), `vp build` (Vite 8 + Rolldown), `vp run`, `vp env`.
+- Global toolchain: vite 8.4.5, rolldown 1.5.1, vitest 5.1.2, oxlint 1.99.0, oxfmt 0.84.0, tsdown 0.23.11, tsrs 7.1.0; global CLI delegates to project-local `vite-plus` if installed.
+- Built-in templates: `vite:application`, `vite:monorepo`, `vite:library`, `vite:generator`; Solid 2 is wired in manually (`solid-js` 2.0.6 + `@solidjs/vite-plugin` 3.0.1).
+
+### Candidate libraries (npm, 2026-12-28)
+- pixi.js 8.24.0 · solid-js 2.0.6 · @solidjs/vite-plugin 3.0.1 · vite 8.4.6 · trystero 0.27.0 · qrcode 1.5.4 · typescript 7.1.2 · vitest 5.1.2 · three 0.188.0 (not needed).
 
 ### PurrNet Cheetah (reference only)
 - Deterministic fixed-tick engine with prediction/rollback; not used because its browser flow leans on PurrNet relay services. Our v0 uses plain host-authoritative sync instead.
 
-## 6. Non-goals (provisional)
+## 7. Non-goals (provisional)
 
 - No game server, database, user accounts, or matchmaking list.
 - No PvP, no character selection, no meta-progression persistence in the prototype.
 - No per-player-count difficulty scaling in the prototype.
 - No native app-store builds.
+- No client-side prediction / rollback in v0.
+- No item rarity tiers, no item levelling in the prototype.
