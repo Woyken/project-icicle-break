@@ -1,11 +1,11 @@
 # Project Icicle Break — Requirements
 
-Status: **FROZEN v1.0 — requirement gathering complete (2026-12-28)**
-Last updated: 2026-12-28
+Status: **FROZEN v1.1 — requirement gathering complete (2026-12-29)**
+Last updated: 2026-12-29
 
 This document is the single place where agreed requirements live. The
-implementation-level spec is in [`spec.md`](spec.md). Two tiny interpretation
-notes await owner confirmation (marked ⚠ in §4).
+implementation-level spec is in [`spec.md`](spec.md). All interpretation notes
+are resolved (see §4).
 
 ---
 
@@ -31,16 +31,16 @@ notes await owner confirmation (marked ⚠ in §4).
 |---|----------|-------|
 | D10 | **Cooperative** survivor-like auto-shooter. Vampire-Survivors-style movement: the player only steers; attacks auto-aim and auto-fire. | |
 | D11 | **Run structure:** procedural snowfield; party searches for the next hidden igloo (no UI marker). **Trek ≈ 30 s** for the prototype. The storm and heat loss grow **harsher the further the party is from the next igloo**, on top of a global time ramp and a per-igloo step-up; visual cues intensify with it. The party starts each leg at the wreck of the previous igloo. Next igloo is placed in a random direction ~30 s away; 2–4 campfires and 1–2 shelters (one may hold a chest) lie in between. | |
-| D12 | **Reaching the igloo:** all **mobile** penguins must get into the igloo doorway. Anyone still downed (un-thawed), frozen solid (un-carried) or disconnected when the others enter **faints**: they respawn at the igloo with the **Frostbite** debuff (D21) for the next leg. Carried penguins count as reached. | |
-| D13 | **Igloo interior:** a small safe walkable room in the same isometric view (no drain, no enemies). Any penguin opens the chest with interact. **3 personal item offers** appear in front of each penguin; each penguin picks **1**; picking makes the other two disappear; unpicked offers vanish when the exit fires; picking an item for an occupied slot drops the old item on the ground. **Exit rule:** all penguins at the exit → exit fires immediately. If **more than half** of all penguins stand at the exit, a **10 s countdown** starts (keeps running once started); everyone arriving before it expires fires the exit immediately. **At 0 everyone exits to the next leg — nobody faints, nobody gets a debuff**; penguins not in the exit zone are simply swept along. Carried penguins count when their carrier stands in the exit zone. A penguin may take zero items. | |
+| D12 | **Entering the igloo — no timer.** The interior loads the moment **all alive (mobile) penguins** stand in the igloo entry — every penguin that is `normal` or `carrying`. Anyone immobilized at that moment — downed (un-thawed), frozen solid (un-carried) or disconnected — is considered **fainted**: they respawn at the igloo with the **Frostbite** debuff (D21) for the next leg. Carried penguins count as reached. A downed penguin that gets thawed before entry becomes mobile and must enter too. | |
+| D13 | **Igloo interior:** a small safe walkable room in the same isometric view (no drain, no enemies). Any penguin opens the chest with interact. **3 personal item offers** appear in front of each penguin; each penguin picks **1**; picking makes the other two disappear; unpicked offers vanish when the exit fires; picking an item for an occupied slot drops the old item on the ground. **Exit rule:** all penguins at the exit → exit fires immediately. If **more than half** of all penguins stand at the exit, a **10 s countdown** starts; it runs only while that majority stays in the exit zone — if the majority breaks (someone steps away), the countdown **stops and resets to 10 s** for next time. Everyone arriving before it expires fires the exit immediately. **At 0 everyone exits to the next leg — nobody faints, nobody gets a debuff**; penguins not in the exit zone are simply swept along. Carried penguins count when their carrier stands in the exit zone. A penguin may take zero items. | |
 | D14 | **Leaving destroys the igloo** (heavy-wind animation). After **igloo 3 is destroyed, the boss erupts from the wreck**; the boss fight is the end of the prototype. **Victory → results → lobby** (same room, new run). | |
-| D15 | **Cold is the only health bar**, one per penguin, shown **purely visually — no bars or numbers** (option a): four penguin stages (fine → shivering + breath puffs → blue tint, strong shiver → heavy frost crust) plus frost creeping in from the screen edges. Each viewport's edge frost is driven by the **coldest local penguin in that viewport**; a merged single view uses the coldest local penguin overall ⚠. No items modify max heat for now (maybe later). Outside, heat drains continuously at a rate driven by global storm ramp × per-igloo intensity × distance-from-igloo factor. Inventory: small auto-fading 5-slot strip with set pips. | |
+| D15 | **Cold is the only health bar**, one per penguin, shown **purely visually — no bars or numbers, no inventory HUD** (option a): four penguin stages (fine → shivering + breath puffs → blue tint, strong shiver → heavy frost crust) plus **screen-edge frost**. Split view: a pane frosts if a local penguin in that pane is cold (intensity from the coldest one in the pane). Single shared view: the screen frosts if any local penguin is cold, at the intensity of the coldest one on that device. Equipped gear is shown only as visual add-ons on the penguin model; a description card appears only while inspecting a ground item. No items modify max heat for now (maybe later). Outside, heat drains continuously via global storm ramp × per-igloo intensity × distance-from-igloo factor. | |
 | D16 | **Warmth sources:** **campfires** (permanent, stationary; enemies never enter their radius; slow heat regen) and **shelters** (slow heat regen; enemies *can* enter). The igloo restores heat. | |
 | D17 | **Enemies** target penguins and **steal heat** on hit; hits also **knock back**; **no slow effects for now**. They avoid campfires. Prototype: **3 types + boss** (Snow Flea, Heat Thief, Snowman/Ice Shaman, Boss Colossus; see §3.2). Spawn on a **fixed world-space ring around each penguin** (not view-based; devices do not report view size). Design has **no enemy cap**; ramp keys off **time + igloo stage**. No player-count difficulty scaling in the prototype. | Technical safety ceiling (~300 live) + far-despawn as implementation safeguard. |
 | D18 | **Attack:** starting weapon is a snowball throw with bend → pack → throw animation; never slows movement. **Weapons in the hands slot replace** the snowball attack; other attack items fire **alongside** it. **"Pierce" applies to every attack** (not snowball-only). Flurry 2-piece: every 5th attack launches two extra copies. | All three extra weapons included (D20). |
 | D19 | **Upgrades are per penguin.** Items lie on the ground; walking over enlarges the item and shows its description; pressing **interact** picks it up. Sources: igloo offers + optional **shelter chests**. Igloo offers: 3 personal offers, **at least one always for an empty slot**, the others favour empty slots but may target a filled slot. Duplicates allowed. Picking into a filled slot drops the old item on the ground; the other offers disappear. **Shelter chests:** opening spawns **2 random free items** on the ground, first come first served; the first penguin to pick one takes it and the other option disappears; same swap rule (old item drops). Two set bonuses can be active at once (2+2+1). | |
 | D20 | **Equipment:** slots **head, neck, hands, body, feet**; one item per slot; equipped items are visible on the penguin model. Items carry a **type**; wearing **2 items of the same type** grants that type's set bonus (2-piece only). Full 18-item catalog in §3.1 (all three extra weapons included). | |
-| D21 | **Frostbite (faint debuff):** for the next leg the penguin's maximum heat is reduced by **25 %** — the top quarter is frozen/cracked and locked. Clears at the next igloo. Applies only to penguins who failed to reach an igloo (D12), not to missing the exit countdown. | |
+| D21 | **Frostbite (faint debuff):** for the next leg the penguin's maximum heat is reduced by **25 %** — the top quarter is frozen/cracked and locked. Clears at the next igloo. Applies only to penguins immobilized when the party enters an igloo (D12), never from the exit countdown. | |
 | D22 | **Freezing & carrying:** 0 heat → **downed**. A teammate thaws a downed penguin; **once per igloo per penguin** (counter resets at every igloo). Second freeze in the same leg → **frozen solid** (cannot be thawed). A frozen penguin must be **carried** to the igloo: one carrier at a time; carrier is slowed but can still attack. A carried penguin counts as properly reached, gets items and respawns normal. Disconnected penguins follow the same rules. | |
 | D23 | **Camera:** isometric 2D. Each device has its own camera following the local penguins' centre; when local penguins move apart the view **smoothly splits** so each can move freely; **no leash wall or distance limit** in the prototype. Remote players have their own cameras; remote penguins are only visible in-world when on screen. | Split thresholds picked by agent in spec. |
 | D24 | **Awareness:** no off-screen indicators normally. When a teammate is **downed** or **frozen solid**, an indicator of that **state** (two distinct icons/colours) appears at the screen edge pointing toward them; smaller when far, larger when close; per local viewport; hidden when the penguin is on screen or being carried. | |
@@ -62,8 +62,8 @@ itself is the compass: snow, wind and frost intensify the wrong way and ease
 as you close in. Freeze once and a teammate can thaw you; freeze twice in one
 leg and you are an ice block to be carried. Inside the igloo a chest opens,
 everyone chooses one of three items laid out in front of them, and once most
-of the party gathers at the exit a 10-second countdown sweeps everyone onward
-as the wind tears the igloo apart. After the third igloo the boss arrives.
+of the party has stood at the exit for 10 unbroken seconds everyone is swept
+onward as the wind tears the igloo apart. After the third igloo the boss arrives.
 Win or wipe, it's back to the lobby for another run.
 
 ## 3. Catalogs & chosen art direction
@@ -127,11 +127,11 @@ drives the Blender sprite-sheet pass.
 
 ## 4. Round 5 answers (all resolved)
 
-- **R5-1 Cold readability:** option **(a) pure visual** — no bars. Screen frost rule as in D15 (⚠ confirm merged-view rule).
+- **R5-1 Cold readability:** option **(a) pure visual** — no cold bars and **no inventory HUD**; equipped items appear only on the penguin model. Screen-edge frost rule as in D15.
 - **R5-2 Art direction:** **A — Blue-hour aurora**.
 - **R5-3 Weapons:** **all three** extra weapons included (Hot Skillet, Frozen Fish, Slush Slinger); pierce is universal; Flurry 2-piece launches two extra copies on every 5th attack.
 - **R5-4 Chests:** **2 random items**, first come first served, same swap rule (old item drops), the other option disappears when one is picked.
-- **R5-5 Exit rule:** at the igloo exit **nobody faints**; majority (> half) at the exit starts the 10 s timer; at 0 **everyone exits to the next leg** (swept along). All at exit → instant. ⚠ Fainting + Frostbite now applies only when a penguin fails to reach the **igloo on arrival** (D12); confirm.
+- **R5-5 Entry & exit rules:** **Entry:** no timer — the interior loads when all alive/mobile penguins stand at the igloo entry; immobilized penguins (downed, frozen solid not carried, disconnected) faint + Frostbite. **Exit:** nobody faints; strict majority at the exit starts the 10 s timer; the timer runs only while that majority stays in the exit zone and **stops/resets** if someone steps away; at 0 everyone exits to the next leg (swept along). All at exit → instant.
 - **R5-6 Run dead:** as D29.
 - **R5-7 Boss arena:** as proposed — circular arena at the igloo-3 wreck ringed by a blizzard wall, 2 campfires at opposite edges, adds spawn inside.
 - **R5-8 Local co-op:** 6 players max total; up to 6 per device via controllers; any mix of local and remote.

@@ -1,6 +1,6 @@
 # Project Icicle Break — First-Playable Spec
 
-Version: **1.0 — for sign-off (2026-12-28)**
+Version: **1.1 — clarifications resolved (2026-12-29); ready to build**
 Requirements source of truth: [`requirements.md`](requirements.md)
 Status: numbers below are first-pass tuning values; they live in `src/sim/constants.ts` and are
 expected to move during playtests without changing this document's rules.
@@ -38,7 +38,7 @@ BOOT → LANDING → LOBBY → [leg 1..3: FIELD → IGLOO_INTERIOR → (collapse
 |---|---|---|
 | `lobby` | Room joined / after results | Host presses **Start run** (≥ 1 penguin, room ≤ 6) |
 | `field` | Leg 1..3 starts: party placed at leg start (wreck / origin); leg generated | All **mobile** penguins stand in the igloo door zone → `igloo_interior` |
-| `igloo_interior` | All penguins placed in the room; fainted ones get `frostbite` for next leg | Exit fires: all in exit zone (instant) or strict majority starts a 10 s timer that reaches 0 → next phase |
+| `igloo_interior` | All penguins placed in the room; fainted ones get `frostbite` for next leg | Exit fires: all in exit zone (instant), or strict majority stays in the exit zone for 10 continuous seconds → next phase |
 | `boss` | After `igloo_interior` of leg 3 exits: igloo 3 collapses, boss erupts at the wreck | Boss HP ≤ 0 → `results(victory)`; no active penguin → `results(wiped)` |
 | `results` | Victory or wipe | Host/any → back to `lobby` (same room, new run) |
 
@@ -126,15 +126,18 @@ Sim fixed step: **30 Hz** (`dt = 1/30 s`). Host only. All timers in seconds unle
 | Igloo arrival | `heat = maxHeat` for everyone |
 | Max heat changes | Frostbite sets `maxHeat = 75` for the next leg; clears on arriving at the next igloo; heat set to `maxHeat` on arrival |
 
-Frostbite comes only from failing to reach an igloo on arrival (D12/D21); the exit countdown at
-the igloo never applies it. In the boss phase (no next igloo) an active Frostbite lasts the whole
+Frostbite applies only to penguins immobilized when the party enters an igloo (D12/D21); the exit
+countdown never applies it. In the boss phase (no next igloo) an active Frostbite lasts the whole
 fight.
 
-Cold feedback (no bars): stage thresholds on `heatFrac = heat / maxHeat`:
+Cold feedback (no bars, no inventory HUD): stage thresholds on `heatFrac = heat / maxHeat`:
 `> 0.6` calm · `0.3–0.6` shivering + breath puffs · `0–0.3` strong shiver + blue tint + frost
-speckles · `downed` collapsed · `frozen solid` ice block. Pane edge frost intensity
-`= clamp((0.6 − heatFrac) / 0.6, 0, 1)` of the coldest local penguin in that pane (merged pane:
-coldest local penguin on the device).
+speckles · `downed` collapsed · `frozen solid` ice block.
+
+**Screen-edge frost rule (plain version):** frost appears on the screen edges when one of *your
+device's* penguins is cold. In split view, each pane looks only at the local penguins inside that
+pane and uses the coldest one in it. In a single shared view, the screen looks at all local
+penguins on the device and uses the coldest one. Intensity `= clamp((0.6 − heatFrac) / 0.6, 0, 1)`.
 
 ### 5.2 Downed, thaw, frozen solid, carry, faint, disconnect
 
@@ -146,7 +149,7 @@ coldest local penguin on the device).
 | Pick up frozen penguin | A `normal` penguin within 1.0 tile presses **interact** (not already carrying) → `carrying` (that penguin's state); frozen penguin rides at the carrier's position. Press interact again drops it at an adjacent free spot. |
 | Carrier | Speed × 0.6, can still attack, counts as **active**. If the carrier goes down/frozen, the carried penguin is dropped (still `frozenSolid`). |
 | Disconnect mid-leg | Host sets that guest's penguins to `disconnected`: immobile like downed, not thawable, enemies ignore them. They count as not reached on igloo arrival. |
-| Igloo arrival (door trigger) | Triggered when **all mobile** penguins (`normal` or `carrying`) are inside the door zone (≥ 1 penguin), evaluated on each tick. Penguins still `downed`, `frozenSolid` (not being carried) or `disconnected` **faint**: teleported into the room, state reset `normal`, `frostbite = true` for the next leg. Carried penguins arrive normally. All `thawUsed` counters reset. Offer generation runs for all. |
+| Igloo arrival (entry trigger, **no timer**) | Fires the moment **all alive mobile** penguins (`normal` or `carrying`) are inside the entry zone (≥ 1 penguin), evaluated on each tick. A `downed` penguin thawed before entry becomes mobile and must enter too. Penguins still `downed`, `frozenSolid` (not being carried) or `disconnected` at that moment **faint**: teleported into the room, state reset `normal`, `frostbite = true` for the next leg. Carried penguins arrive normally. All `thawUsed` counters reset. Offer generation runs for all. |
 | Inside `igloo_interior` | No drain, no enemies, all states normal, heat = maxHeat (or 75 for fainted ones who carry Frostbite into the next leg). |
 | Exit fires | Everyone transitions to the next leg (or boss); penguins not in the exit zone are simply moved along; no faint, no debuff. |
 | Run dead | Zero **active** penguins (`normal` or `carrying`) → `results(wiped)`. Frozen/downed penguins do not keep the run alive. |
@@ -214,11 +217,12 @@ Chill slows enemy movement and attack cadence by the factor; does not affect kno
   from the pool 1.0 tile in front of the chest, first come first served; picking one removes the
   other option; swap rule applies (old item drops as free item). Chests exist only in shelters
   (field phase).
-- **Exit:** all penguins inside the exit zone → fire immediately. Otherwise, if strict majority
-  (`count > n/2`) of all party penguins are in the zone and the timer is not running → start the
-  10 s countdown (keeps running once started, even if penguins step out). All in before 0 → fire
-  immediately; at 0 → fire. On fire: all penguins move to the next phase, whatever their position;
-  no faint, no debuff; unclaimed offers vanish.
+- **Exit:** all penguins inside the exit zone → fire immediately. Otherwise the **10 s countdown
+  runs only while a strict majority** (`count > n/2`) of all party penguins stay inside the exit
+  zone. If the majority breaks (someone steps away), the countdown **stops and resets to 10 s**;
+  it restarts from 10 s when a majority is back. All in before 0 → fire immediately; reaching 0 →
+  fire. On fire: all penguins move to the next phase, whatever their position; no faint, no
+  debuff; unclaimed offers vanish.
 
 ### 5.5 Enemies
 
@@ -305,8 +309,8 @@ Boss (arena radius 12): immune to knockback; chill at half effect.
 |---|---|
 | **Landing** | Title ("Project Icicle Break"), name field, **Create room**; join-code field auto-filled from `?room=`; **Join**; "rotate device" guard in portrait; audio unlock on first tap. |
 | **Lobby** | Room link + QR, list of devices and penguins (name, colour), **Add local penguin** (button or press any gamepad button), host-only **Start run**, peer/signalling status, rename. |
-| **In-game HUD** | No cold bars. Inventory strip: 5 slot icons + set pips (glow when a 2-piece set is active), auto-fades after 4 s idle, tap/click to pin. Ground-item card when a local penguin is in inspect range: name, set, effect, comparison (empty slot / swap warning), prompt "Pick up" (`E` / gamepad A / touch button). Touch controls: left virtual stick + interact button; context button shows hand icon. Exit/countdown banner ("Leaving in 10…"), boss HP bar during boss, mute toggle. |
-| **Igloo interior** | Same HUD; offer cards on ground; chest prompt; countdown banner when timer runs. |
+| **In-game HUD** | **No cold bars, no inventory HUD** — equipped gear is shown only as visual add-ons on the penguin model. Ground-item card when a local penguin is in inspect range: name, set, effect, comparison (empty slot / swap warning / which set bonus picking it would complete), prompt "Pick up" (`E` / gamepad A / touch button). Touch controls: left virtual stick + interact button; context button shows hand icon. Exit/countdown banner ("Leaving in 10…", resets visibly when majority breaks), boss HP bar during boss, mute toggle. |
+| **Igloo interior** | Same as in-game HUD (no inventory panel); offer cards on the ground; chest prompt; countdown banner while the timer runs. |
 | **Results** | **Victory!** or **Wiped**, run time, igloos reached, kills; **Back to lobby**. |
 | **System modals** | Room full, host left, connection lost/reconnecting, rotate-device overlay. |
 
@@ -370,7 +374,7 @@ public/audio/*, public/favicon.svg
 src/
   main.tsx
   app/        Solid shell: App, Landing, Lobby, GameScreen, Results, TouchControls,
-              InventoryStrip, ItemCard, OrientationGuard, modals
+              ItemCard, OrientationGuard, modals
   sim/        pure TS (no DOM/Pixi/net): constants, types, rng, items, enemies, legGen,
               roomGen, createRun, step, systems/{movement,heat,combat,enemies,items,
               interior,spawning,boss}.ts, selectors.ts
@@ -425,14 +429,19 @@ and `net/codec` (heavy coverage on heat, frostbite, thaw/carry, offers, exit tim
 
 ---
 
-## 13. Interpretation notes to confirm (⚠)
+## 13. Resolved interpretations (owner, 2026-12-29)
 
-1. **Merged-view frost:** edge frost on a device is driven by the coldest local penguin in each
-   pane; when local penguins are merged in one view, the coldest local penguin on the device drives
-   it. (So a freezing teammate still frosts the shared screen.)
-2. **Fainting / Frostbite:** only a penguin that fails to reach the igloo **on arrival** faints and
-   gets Frostbite. The exit countdown never causes fainting; at 0 (or when all are at the exit)
-   everyone simply moves to the next leg.
-3. **Countdown:** once the 10 s exit countdown starts it keeps running even if penguins step off
-   the exit zone.
-4. **Inventory:** small auto-fading 5-slot strip with set pips remains (cold itself has no bars).
+1. **Screen-edge frost (simple version):** frost appears on the screen edges when one of *your
+   device's* penguins is cold. Split view: each pane uses the coldest local penguin inside that
+   pane. Single shared view: the screen uses the coldest local penguin on the device. There is no
+   cross-device or per-player screen effect beyond that.
+2. **Igloo entry:** no timer. The interior loads the moment all alive/mobile penguins stand at the
+   entry. Anyone immobilized at that moment (downed, frozen solid not being carried, disconnected)
+   counts as fainted and gets Frostbite for the next leg. A thawed penguin becomes mobile and must
+   enter too.
+3. **Exit countdown:** runs only while a strict majority stands in the exit zone. If someone
+   steps away and the majority breaks, the countdown stops and resets to 10 s. All at the exit →
+   instant. At 0 everyone exits to the next leg; nobody faints or gets a debuff at the exit.
+4. **No HUD for inventory or cold:** no inventory strip, no cold bars. Gear is visible only as
+   add-ons on the penguin model. Remaining overlays are contextual only: ground-item description
+   card, touch controls, exit/countdown banner, boss HP bar, mute, system modals.
