@@ -44,8 +44,8 @@ function spec(
   return { key, path: `sprites/${path}`, width, height, anchorX, anchorY, group };
 }
 
-const PENGUIN_W = 72;
-const PENGUIN_H = 84;
+const PENGUIN_W = 32;
+const PENGUIN_H = 32;
 
 export const ITEM_IDS_FOR_ART = [
   "bobble_beanie",
@@ -85,59 +85,59 @@ const PENGUIN_FRAMES: [string, string][] = [
 ];
 
 const ENEMY_SPECS: SpriteSpec[] = [
-  spec("enemy", "flea_0", "enemies/flea_0.png", 40, 36, 0.5, 0.9),
-  spec("enemy", "flea_1", "enemies/flea_1.png", 40, 36, 0.5, 0.9),
-  spec("enemy", "thief_0", "enemies/thief_0.png", 56, 60, 0.5, 0.93),
-  spec("enemy", "thief_1", "enemies/thief_1.png", 56, 60, 0.5, 0.93),
-  spec("enemy", "thief_grab_0", "enemies/thief_grab_0.png", 56, 60, 0.5, 0.93),
-  spec("enemy", "thief_grab_1", "enemies/thief_grab_1.png", 56, 60, 0.5, 0.93),
-  spec("enemy", "shaman_0", "enemies/shaman_0.png", 72, 92, 0.5, 0.93),
-  spec("enemy", "shaman_1", "enemies/shaman_1.png", 72, 92, 0.5, 0.93),
-  spec("enemy", "shaman_cast", "enemies/shaman_cast.png", 72, 92, 0.5, 0.93),
-  spec("enemy", "mote_0", "enemies/mote_0.png", 32, 32, 0.5, 0.5),
-  spec("enemy", "mote_1", "enemies/mote_1.png", 32, 32, 0.5, 0.5),
-  spec("boss", "boss_0", "boss/boss_0.png", 188, 184, 0.5, 0.92),
-  spec("boss", "boss_1", "boss/boss_1.png", 188, 184, 0.5, 0.92),
-  spec("boss", "boss_roar", "boss/boss_roar.png", 188, 184, 0.5, 0.92),
-  spec("boss", "boss_charge", "boss/boss_charge.png", 188, 184, 0.5, 0.92),
-  spec("boss", "boss_slam", "boss/boss_slam.png", 188, 184, 0.5, 0.92),
+  spec("enemy", "flea_0", "enemies/flea_0.png", 28, 26, 0.5, 0.93),
+  spec("enemy", "flea_1", "enemies/flea_1.png", 28, 26, 0.5, 0.93),
+  spec("enemy", "thief_0", "enemies/thief_0.png", 46, 50, 0.5, 0.92),
+  spec("enemy", "thief_1", "enemies/thief_1.png", 46, 50, 0.5, 0.92),
+  spec("enemy", "thief_grab_0", "enemies/thief_grab_0.png", 46, 50, 0.5, 0.92),
+  spec("enemy", "thief_grab_1", "enemies/thief_grab_1.png", 46, 50, 0.5, 0.92),
+  spec("enemy", "shaman_0", "enemies/shaman_0.png", 48, 62, 0.5, 0.95),
+  spec("enemy", "shaman_1", "enemies/shaman_1.png", 48, 62, 0.5, 0.95),
+  spec("enemy", "shaman_cast", "enemies/shaman_cast.png", 48, 62, 0.5, 0.95),
+  spec("enemy", "mote_0", "enemies/mote_0.png", 16, 16, 0.5, 0.5),
+  spec("enemy", "mote_1", "enemies/mote_1.png", 16, 16, 0.5, 0.5),
+  spec("boss", "boss_0", "boss/boss_0.png", 112, 112, 0.5, 0.96),
+  spec("boss", "boss_1", "boss/boss_1.png", 112, 112, 0.5, 0.96),
+  spec("boss", "boss_roar", "boss/boss_roar.png", 112, 112, 0.5, 0.96),
+  spec("boss", "boss_charge", "boss/boss_charge.png", 112, 112, 0.5, 0.96),
+  spec("boss", "boss_slam", "boss/boss_slam.png", 112, 112, 0.5, 0.96),
 ];
 
 const PROJECTILE_SPECS: SpriteSpec[] = [
-  spec("projectile", "proj_snowball", "projectiles/proj_snowball.png", 22, 22, 0.5, 0.5),
-  spec("projectile", "proj_icicle", "projectiles/proj_icicle.png", 38, 12, 0.5, 0.5),
-  spec("projectile", "proj_shard", "projectiles/proj_shard.png", 30, 10, 0.5, 0.5),
-  spec("projectile", "proj_slush", "projectiles/proj_slush.png", 18, 18, 0.5, 0.5),
-  spec("projectile", "proj_fish", "projectiles/proj_fish.png", 52, 30, 0.5, 0.5),
-  spec("projectile", "proj_frostball", "projectiles/proj_frostball.png", 32, 32, 0.5, 0.5),
+  spec("projectile", "proj_snowball", "projectiles/proj_snowball.png", 14, 14, 0.5, 0.5),
+  spec("projectile", "proj_icicle", "projectiles/proj_icicle.png", 20, 10, 0.5, 0.5),
+  spec("projectile", "proj_shard", "projectiles/proj_shard.png", 14, 8, 0.5, 0.5),
+  spec("projectile", "proj_slush", "projectiles/proj_slush.png", 12, 12, 0.5, 0.5),
+  spec("projectile", "proj_fish", "projectiles/proj_fish.png", 30, 18, 0.5, 0.5),
+  spec("projectile", "proj_frostball", "projectiles/proj_frostball.png", 16, 16, 0.5, 0.5),
 ];
 
 const WORLD_SPECS: SpriteSpec[] = [
-  spec("prop", "igloo", "world/igloo.png", 160, 136, 0.5, 0.82),
-  spec("prop", "igloo_door", "world/igloo_door.png", 60, 80, 0.5, 0.96),
-  spec("prop", "igloo_wreck", "world/igloo_wreck.png", 160, 124, 0.5, 0.85),
-  spec("prop", "fire_0", "world/fire_0.png", 64, 72, 0.5, 0.88),
-  spec("prop", "fire_1", "world/fire_1.png", 64, 72, 0.5, 0.88),
-  spec("prop", "fire_2", "world/fire_2.png", 64, 72, 0.5, 0.88),
-  spec("prop", "fire_3", "world/fire_3.png", 64, 72, 0.5, 0.88),
-  spec("prop", "shelter", "world/shelter.png", 144, 116, 0.5, 0.84),
-  spec("prop", "chest_closed", "world/chest_closed.png", 56, 52, 0.5, 0.88),
-  spec("prop", "chest_open", "world/chest_open.png", 56, 52, 0.5, 0.88),
-  spec("prop", "pine_0", "world/pine_0.png", 96, 124, 0.5, 0.9),
-  spec("prop", "pine_1", "world/pine_1.png", 96, 124, 0.5, 0.9),
-  spec("prop", "pine_2", "world/pine_2.png", 96, 124, 0.5, 0.9),
-  spec("prop", "rock_0", "world/rock_0.png", 76, 60, 0.5, 0.86),
-  spec("prop", "rock_1", "world/rock_1.png", 76, 60, 0.5, 0.86),
-  spec("prop", "ice_0", "world/ice_0.png", 76, 68, 0.5, 0.86),
-  spec("prop", "ice_1", "world/ice_1.png", 76, 68, 0.5, 0.86),
-  spec("prop", "deco_drift_0", "world/deco_drift_0.png", 56, 28, 0.5, 0.75),
-  spec("prop", "deco_drift_1", "world/deco_drift_1.png", 56, 28, 0.5, 0.75),
-  spec("prop", "deco_twig_0", "world/deco_twig_0.png", 44, 24, 0.5, 0.7),
-  spec("prop", "deco_twig_1", "world/deco_twig_1.png", 44, 24, 0.5, 0.7),
-  spec("prop", "deco_footprints", "world/deco_footprints.png", 48, 30, 0.5, 0.5),
-  spec("prop", "deco_shard_0", "world/deco_shard_0.png", 34, 34, 0.5, 0.8),
-  spec("prop", "deco_shard_1", "world/deco_shard_1.png", 34, 34, 0.5, 0.8),
-  spec("fx", "entry_ring", "world/entry_ring.png", 128, 64, 0.5, 0.5),
+  spec("prop", "igloo", "world/igloo.png", 112, 96, 0.5, 0.875),
+  spec("prop", "igloo_door", "world/igloo_door.png", 32, 44, 0.5, 0.95),
+  spec("prop", "igloo_wreck", "world/igloo_wreck.png", 112, 88, 0.5, 0.96),
+  spec("prop", "fire_0", "world/fire_0.png", 40, 48, 0.5, 0.92),
+  spec("prop", "fire_1", "world/fire_1.png", 40, 48, 0.5, 0.92),
+  spec("prop", "fire_2", "world/fire_2.png", 40, 48, 0.5, 0.92),
+  spec("prop", "fire_3", "world/fire_3.png", 40, 48, 0.5, 0.92),
+  spec("prop", "shelter", "world/shelter.png", 96, 78, 0.5, 0.94),
+  spec("prop", "chest_closed", "world/chest_closed.png", 36, 32, 0.5, 0.88),
+  spec("prop", "chest_open", "world/chest_open.png", 36, 32, 0.5, 0.88),
+  spec("prop", "pine_0", "world/pine_0.png", 48, 80, 0.5, 0.94),
+  spec("prop", "pine_1", "world/pine_1.png", 48, 80, 0.5, 0.94),
+  spec("prop", "pine_2", "world/pine_2.png", 48, 80, 0.5, 0.94),
+  spec("prop", "rock_0", "world/rock_0.png", 40, 28, 0.5, 0.93),
+  spec("prop", "rock_1", "world/rock_1.png", 40, 28, 0.5, 0.93),
+  spec("prop", "ice_0", "world/ice_0.png", 36, 30, 0.5, 0.93),
+  spec("prop", "ice_1", "world/ice_1.png", 36, 30, 0.5, 0.93),
+  spec("prop", "deco_drift_0", "world/deco_drift_0.png", 40, 18, 0.5, 0.83),
+  spec("prop", "deco_drift_1", "world/deco_drift_1.png", 40, 18, 0.5, 0.83),
+  spec("prop", "deco_twig_0", "world/deco_twig_0.png", 28, 16, 0.5, 0.75),
+  spec("prop", "deco_twig_1", "world/deco_twig_1.png", 28, 16, 0.5, 0.75),
+  spec("prop", "deco_footprints", "world/deco_footprints.png", 28, 14, 0.5, 0.5),
+  spec("prop", "deco_shard_0", "world/deco_shard_0.png", 24, 24, 0.5, 0.9),
+  spec("prop", "deco_shard_1", "world/deco_shard_1.png", 24, 24, 0.5, 0.9),
+  spec("fx", "entry_ring", "world/entry_ring.png", 96, 48, 0.5, 0.5),
 ];
 
 const TILE_SPECS: SpriteSpec[] = [
@@ -172,7 +172,7 @@ const PENGUIN_SPECS: SpriteSpec[] = [
     spec("gear", `gear_${id}`, `penguin/gear_${id}.png`, PENGUIN_W, PENGUIN_H, 0.5, 0.94),
   ),
   ...ITEM_IDS_FOR_ART.map((id) =>
-    spec("item", `item_${id}`, `items/item_${id}.png`, 48, 48, 0.5, 0.5),
+    spec("item", `item_${id}`, `items/item_${id}.png`, 32, 32, 0.5, 0.5),
   ),
 ];
 
