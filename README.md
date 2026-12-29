@@ -73,16 +73,19 @@ Every pull request gets a preview at `https://woyken.github.io/project-icicle-br
 
 ### Controls (single expanding Join slot)
 
-Base Camp starts with **one `＋ Join in` slot** holding icon-only choices for the controls that
+Base Camp starts with **one `＋ Join in` slot** holding icon-only hints for the controls that
 are currently available — WASD keys (`W E` / `A S D` with `E` highlighted), Arrows (`↑ ↵` /
-`← ↓ →`), Gamepad (one icon adds the next free controller) and Touch. Picking a control seats a
-penguin as a card in the party rail, shows only a small control icon in that card's bottom-right
-corner, and leaves a fresh Join slot at the end. Removing a penguin frees its control again.
+`← ↓ →`), Gamepad and Touch. Joining only happens from the control you will actually use:
+tapping/clicking a key inside the WASD or Arrows cluster, pressing a key on the keyboard,
+pressing **any button** on a physical gamepad, or tapping the Touch control. The Gamepad icon
+itself is a hint and does nothing when clicked. Seating a penguin adds a card to the party rail
+with only a small control icon in its bottom-right corner and leaves a fresh Join slot at the
+end; removing a penguin frees its control again.
 
 - Touch-first devices hide the keyboard choices until a physical key is pressed; the Touch
   control is offered instead.
-- Pressing `W`/`A`/`S`/`D`/`E` claims WASD, arrows/`Enter` claims Arrows, and `A` on a free
-  gamepad claims that pad.
+- Pressing `W`/`A`/`S`/`D`/`E` claims WASD, arrows/`Enter` claims Arrows, and any button on a
+  free gamepad claims that pad.
 
 | Seat      | Move                                   | Interact                                |
 | --------- | -------------------------------------- | --------------------------------------- |

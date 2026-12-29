@@ -152,35 +152,176 @@ function PartyCard(props: PartyCardProps) {
 // Single expanding Join slot: icon-only choices for each available control
 // ---------------------------------------------------------------------------
 
-function joinOptionLabel(control: ControlId): string {
-  if (control === "wasd") return "Join with WASD keys";
-  if (control === "arrows") return "Join with Arrow keys";
-  if (control === "touch") return "Join with touch controls";
-  return "Join with Gamepad";
+type JoinChoice = "wasd" | "arrows" | "gamepad" | "touch";
+
+function JoinKey(props: {
+  control: ControlId;
+  testId: string;
+  label: string;
+  onJoin: (control: ControlId) => void;
+  use?: boolean;
+  arrow?: boolean;
+  wide?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      class={[
+        "ctl-key",
+        "join-key",
+        props.use && "ctl-key-use",
+        props.arrow && "ctl-key-arrow",
+        props.wide && "ctl-key-wide",
+      ]}
+      data-testid={props.testId}
+      title={`Join with ${controlLabel(props.control)}`}
+      aria-label={`Join with ${controlLabel(props.control)} (${props.label})`}
+      onClick={() => props.onJoin(props.control)}
+    >
+      {props.label}
+    </button>
+  );
 }
 
-function joinOptionTestId(control: ControlId): string {
-  if (control === "wasd") return "join-control-wasd";
-  if (control === "arrows") return "join-control-arrows";
-  if (control === "touch") return "join-control-touch";
-  return "join-control-pad";
+function JoinOption(props: { choice: JoinChoice; onJoin: (control: ControlId) => void }) {
+  return (
+    <Show
+      when={props.choice === "wasd"}
+      fallback={
+        <Show
+          when={props.choice === "arrows"}
+          fallback={
+            <Show
+              when={props.choice === "gamepad"}
+              fallback={
+                // Only the touch control itself is a tap target; slot gaps do nothing.
+                <button
+                  type="button"
+                  class="join-option join-option-btn"
+                  data-testid="join-control-touch"
+                  data-control="touch"
+                  title="Join with touch controls"
+                  aria-label="Join with touch controls"
+                  onClick={() => props.onJoin("touch")}
+                >
+                  <ControlGlyph control="touch" />
+                </button>
+              }
+            >
+              {/* Decorative hint: pressing any button on a physical gamepad joins. */}
+              <div
+                class="join-option join-option-hint"
+                data-testid="join-control-pad"
+                data-control="pad0"
+                role="img"
+                aria-label="Press any button on a Gamepad to join"
+                title="Press any button on Gamepad to join"
+              >
+                <ControlGlyph control="pad0" />
+              </div>
+            </Show>
+          }
+        >
+          <div
+            class="join-option join-option-keys"
+            data-testid="join-control-arrows"
+            role="group"
+            aria-label="Join with Arrow keys"
+          >
+            <span class="ctl-glyph ctl-glyph-keys ctl-glyph-arrows">
+              <span class="ctl-cluster">
+                <span class="ctl-row">
+                  <kbd class="ctl-key ctl-key-ghost">·</kbd>
+                  <JoinKey
+                    control="arrows"
+                    testId="join-key-arrows-up"
+                    label="↑"
+                    arrow
+                    onJoin={props.onJoin}
+                  />
+                  <JoinKey
+                    control="arrows"
+                    testId="join-key-arrows-enter"
+                    label="↵"
+                    use
+                    wide
+                    onJoin={props.onJoin}
+                  />
+                </span>
+                <span class="ctl-row">
+                  <JoinKey
+                    control="arrows"
+                    testId="join-key-arrows-left"
+                    label="←"
+                    arrow
+                    onJoin={props.onJoin}
+                  />
+                  <JoinKey
+                    control="arrows"
+                    testId="join-key-arrows-down"
+                    label="↓"
+                    arrow
+                    onJoin={props.onJoin}
+                  />
+                  <JoinKey
+                    control="arrows"
+                    testId="join-key-arrows-right"
+                    label="→"
+                    arrow
+                    onJoin={props.onJoin}
+                  />
+                </span>
+              </span>
+            </span>
+          </div>
+        </Show>
+      }
+    >
+      <div
+        class="join-option join-option-keys"
+        data-testid="join-control-wasd"
+        role="group"
+        aria-label="Join with WASD keys"
+      >
+        <span class="ctl-glyph ctl-glyph-keys ctl-glyph-wasd">
+          <span class="ctl-cluster">
+            <span class="ctl-row">
+              <kbd class="ctl-key ctl-key-ghost">·</kbd>
+              <JoinKey control="wasd" testId="join-key-wasd-W" label="W" onJoin={props.onJoin} />
+              <JoinKey
+                control="wasd"
+                testId="join-key-wasd-E"
+                label="E"
+                use
+                onJoin={props.onJoin}
+              />
+            </span>
+            <span class="ctl-row">
+              <JoinKey control="wasd" testId="join-key-wasd-A" label="A" onJoin={props.onJoin} />
+              <JoinKey control="wasd" testId="join-key-wasd-S" label="S" onJoin={props.onJoin} />
+              <JoinKey control="wasd" testId="join-key-wasd-D" label="D" onJoin={props.onJoin} />
+            </span>
+          </span>
+        </span>
+      </div>
+    </Show>
+  );
 }
 
 function JoinSlot(props: { ui: JoinUi; fullMessage?: string }) {
   const nextPad = () => gamepadControls().find((control) => !isControlTaken(control)) ?? null;
-  const options = createMemo<ControlId[]>(() => {
-    const list: ControlId[] = [];
+  const options = createMemo<JoinChoice[]>(() => {
+    const list: JoinChoice[] = [];
     // Touch-first devices don't advertise keyboard seats unless a physical key shows up.
     if (props.ui.showKeyboard) {
       if (!isControlTaken("wasd")) list.push("wasd");
       if (!isControlTaken("arrows")) list.push("arrows");
     }
-    const pad = nextPad();
-    if (pad) list.push(pad);
+    if (nextPad()) list.push("gamepad");
     if (touchMode() && !isControlTaken("touch")) list.push("touch");
     return list;
   });
-  const full = () => !props.ui.canAdd || options().length === 0;
+  const full = () => !props.ui.canAdd;
   return (
     <Show
       when={!full()}
@@ -193,23 +334,13 @@ function JoinSlot(props: { ui: JoinUi; fullMessage?: string }) {
     >
       <li class="join-seat" data-testid="join-slot">
         <div class="join-seat-title">＋ Join in</div>
-        <div class="join-seat-options">
-          <For each={options()}>
-            {(control) => (
-              <button
-                type="button"
-                class="join-option"
-                data-testid={joinOptionTestId(control)}
-                data-control={control}
-                title={joinOptionLabel(control)}
-                aria-label={joinOptionLabel(control)}
-                onClick={() => props.ui.onJoin(control)}
-              >
-                <ControlGlyph control={control} />
-              </button>
-            )}
-          </For>
-        </div>
+        <Show when={options().length > 0}>
+          <div class="join-seat-options">
+            <For each={options()}>
+              {(choice) => <JoinOption choice={choice} onJoin={props.ui.onJoin} />}
+            </For>
+          </div>
+        </Show>
       </li>
     </Show>
   );
@@ -596,7 +727,7 @@ export default function Lobby() {
     playUiSfx(nextReady ? "ui_confirm" : "ui_move");
   };
 
-  // Gamepad join: pressing South (A) on a free controller claims its pad seat.
+  // Gamepad join: pressing any button on a free controller claims its pad seat.
   onSettled(() => {
     if (typeof navigator === "undefined" || typeof navigator.getGamepads !== "function") {
       return;
@@ -613,7 +744,15 @@ export default function Lobby() {
       const pads = readPads();
       for (const pad of pads) {
         if (!pad || pad.connected === false) continue;
-        const pressed = Boolean(pad.buttons?.[0]?.pressed || (pad.buttons?.[0]?.value ?? 0) > 0.5);
+        const buttons = pad.buttons ?? [];
+        let pressed = false;
+        for (let i = 0; i < buttons.length; i++) {
+          const button = buttons[i];
+          if (button && (button.pressed || (button.value ?? 0) > 0.5)) {
+            pressed = true;
+            break;
+          }
+        }
         const before = wasDown.get(pad.index) ?? false;
         wasDown.set(pad.index, pressed);
         if (!pressed || before) continue;

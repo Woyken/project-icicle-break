@@ -4359,7 +4359,7 @@ kbd {
   gap: 2px;
 }
 
-kbd.ctl-key {
+.ctl-key {
   display: inline-grid;
   place-items: center;
   box-sizing: border-box;
@@ -4380,9 +4380,13 @@ kbd.ctl-key {
     inset 0 1px 0 rgba(255, 255, 255, 0.2),
     0 0 0 1px rgba(199, 214, 245, 0.16);
   text-shadow: 0 1px 0 var(--ink);
+  -webkit-appearance: none;
+  appearance: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
-kbd.ctl-key-use {
+.ctl-key-use {
   color: #04211d;
   background: linear-gradient(180deg, #8ff6e0 0%, #4be0c0 60%, #2bb89b 100%);
   text-shadow: 0 1px 0 rgba(255, 255, 255, 0.35);
@@ -4391,20 +4395,40 @@ kbd.ctl-key-use {
     0 0 0 1px rgba(75, 224, 192, 0.35);
 }
 
-kbd.ctl-key-arrow {
+.ctl-key-arrow {
   font-size: 0.68rem;
   color: var(--glow);
 }
 
-kbd.ctl-key-wide {
+.ctl-key-wide {
   padding: 0 5px;
   font-size: 0.58rem;
 }
 
-kbd.ctl-key-touch {
+.ctl-key-touch {
   padding: 0 4px;
   font-size: 0.5rem;
   letter-spacing: 0.04em;
+}
+
+.join-key {
+  cursor: pointer;
+  transition:
+    transform 80ms ease,
+    border-color 120ms ease,
+    filter 120ms ease;
+}
+
+.join-key:hover,
+.join-key:focus-visible {
+  outline: none;
+  border-color: var(--aurora-teal);
+  filter: brightness(1.18);
+  transform: translateY(-2px);
+}
+
+.join-key:active {
+  transform: translateY(1px);
 }
 
 .ctl-plus {
@@ -4974,8 +4998,9 @@ kbd.ctl-key-touch {
    Approved lobby: growing penguin rail + one icon-only Join slot
    ===================================================================== */
 
-kbd.ctl-key-ghost {
+.ctl-key-ghost {
   visibility: hidden;
+  pointer-events: none;
 }
 
 .party-panel .party-rail {
@@ -5229,6 +5254,10 @@ kbd.ctl-key-ghost {
   border: 2px solid rgba(199, 214, 245, 0.22);
   border-radius: 6px;
   box-shadow: 0 3px 0 rgba(6, 10, 28, 0.6);
+  cursor: default;
+}
+
+.join-option-btn {
   cursor: pointer;
   transition:
     transform 80ms ease,
@@ -5236,17 +5265,21 @@ kbd.ctl-key-ghost {
     background 120ms ease;
 }
 
-.join-option:hover,
-.join-option:focus-visible {
+.join-option-btn:hover,
+.join-option-btn:focus-visible {
   outline: none;
   border-color: var(--aurora-teal);
   background: linear-gradient(180deg, rgba(58, 92, 170, 0.98), rgba(22, 38, 90, 0.98));
   transform: translateY(-1px);
 }
 
-.join-option:active {
+.join-option-btn:active {
   transform: translateY(2px);
   box-shadow: 0 1px 0 rgba(6, 10, 28, 0.6);
+}
+
+.join-option-hint {
+  background: linear-gradient(180deg, rgba(34, 52, 112, 0.78), rgba(13, 22, 56, 0.85));
 }
 
 .join-option .ctl-glyph {
@@ -5255,6 +5288,11 @@ kbd.ctl-key-ghost {
   top: 50%;
   transform: translate(-50%, -50%) scale(0.88);
   pointer-events: none;
+}
+
+/* Keyboard clusters: every individual keycap is its own tap target. */
+.join-option-keys .ctl-glyph {
+  pointer-events: auto;
 }
 
 .join-option[data-control^="pad"] .ctl-glyph {

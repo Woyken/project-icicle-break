@@ -146,13 +146,67 @@ export async function joinFirstPenguin(page: Page): Promise<void> {
   if ((await page.locator(".party-card").count()) > 0) return;
   const touch = page.getByTestId("join-control-touch");
   if ((await touch.count()) > 0) await touch.click();
-  else await page.getByTestId("join-control-wasd").click();
+  else await page.getByTestId("join-key-wasd-E").click();
   await expect(page.locator(".party-card").first()).toBeVisible();
 }
 
-/** Clicks a join-slot control icon ("wasd", "arrows", "pad", "touch"). */
-export async function joinControl(page: Page, control: string): Promise<void> {
-  await page.getByTestId(`join-control-${control}`).click();
+/**
+ * Joins via an actual on-screen control: a keycap inside the WASD / Arrows
+ * cluster, or the Touch join button. (Gamepads join only from a real gamepad
+ * button press — use pressGamepadButton.)
+ */
+export async function joinControl(page: Page, control: "wasd" | "arrows" | "touch"): Promise<void> {
+  if (control === "wasd") await page.getByTestId("join-key-wasd-E").click();
+  else if (control === "arrows") await page.getByTestId("join-key-arrows-enter").click();
+  else await page.getByTestId("join-control-touch").click();
+}
+
+async function writeFakePadState(page: Page, padIndex: number, buttonIndex: number): Promise<void> {
+  await page.evaluate(
+    ({ padIndex, buttonIndex }) => {
+      const w = window as unknown as {
+        __ICICLE_FAKE_PADS__?: Record<number, number>;
+        __ICICLE_FAKE_PADS_READY__?: boolean;
+      };
+      if (!w.__ICICLE_FAKE_PADS__) w.__ICICLE_FAKE_PADS__ = {};
+      if (!w.__ICICLE_FAKE_PADS_READY__) {
+        w.__ICICLE_FAKE_PADS_READY__ = true;
+        Object.defineProperty(navigator, "getGamepads", {
+          configurable: true,
+          value: () => {
+            const states = w.__ICICLE_FAKE_PADS__ ?? {};
+            return Object.keys(states).map((key) => {
+              const index = Number(key);
+              const pressed = states[index] ?? -1;
+              return {
+                id: `Fake Gamepad ${index + 1}`,
+                index,
+                connected: true,
+                timestamp: performance.now(),
+                mapping: "standard",
+                axes: [0, 0, 0, 0],
+                buttons: Array.from({ length: 17 }, (_, i) => ({
+                  pressed: i === pressed,
+                  touched: i === pressed,
+                  value: i === pressed ? 1 : 0,
+                })),
+              };
+            });
+          },
+        });
+      }
+      w.__ICICLE_FAKE_PADS__[padIndex] = buttonIndex;
+    },
+    { padIndex, buttonIndex },
+  );
+}
+
+/** Presses (and releases) one button on a fake connected gamepad, leniently waiting for the lobby poll. */
+export async function pressGamepadButton(page: Page, padIndex = 0, buttonIndex = 0): Promise<void> {
+  await writeFakePadState(page, padIndex, buttonIndex);
+  await page.waitForTimeout(320);
+  await writeFakePadState(page, padIndex, -1);
+  await page.waitForTimeout(160);
 }
 
 /** Clicks "Start run" in the lobby and waits for the game screen + canvas. */

@@ -17,7 +17,9 @@ import {
   expectNoHorizontalOverflow,
   freezeOnPhase,
   getUi,
+  joinControl,
   openApp,
+  pressGamepadButton,
   setSpeed,
   skipCollapse,
   skipOnMobile,
@@ -283,13 +285,13 @@ test.describe("online multiplayer (host + guest over local relay)", () => {
       `ui.lobbyDevices.reduce((sum, d) => sum + d.penguins.length, 0) === ${n}`;
     // (Join tiles are per-control on each device: both devices seat P1 on WASD, so
     // the next free seat is Arrows on either side.)
-    await guestPage.getByTestId("join-control-arrows").click();
+    await joinControl(guestPage, "arrows");
     await waitForUi(page, totalExpr(3), null, SYNC_TIMEOUT);
     await expect(page.locator(".party-panel .chip")).toHaveText("3 / 6 penguins");
     await expect(page.getByTestId("remote-penguin-name")).toHaveText(["Nova", "Pebble"]);
     await expect(guestPage.locator(".party-panel .chip")).toHaveText("3 / 6 penguins");
     // Host adds a local penguin → guest sees 4 total and both remote names.
-    await page.getByTestId("join-control-arrows").click();
+    await joinControl(page, "arrows");
     await waitForUi(guestPage, totalExpr(4), null, SYNC_TIMEOUT);
     await expect(guestPage.locator(".party-panel .chip")).toHaveText("4 / 6 penguins");
     await expect(guestPage.getByTestId("remote-penguin-name")).toHaveText(["Aurora", "Pebble"]);
@@ -544,10 +546,14 @@ test.describe("online multiplayer (host + guest over local relay)", () => {
     const guestPage = guest.page;
     const roomCode = (await page.getByTestId("room-code").innerText()).trim();
 
-    // Host adds 4 local penguins via Join slot controls: host 5 + guest 1 = 6 total (room full).
-    await page.getByTestId("join-control-arrows").click();
-    for (let i = 0; i < 3; i++) {
-      await page.getByTestId("join-control-pad").click();
+    // Host adds 4 local penguins: an Arrows key tap + three gamepad buttons (host 5 + guest 1 = 6).
+    await joinControl(page, "arrows");
+    for (const [padIndex, buttonIndex] of [
+      [0, 5],
+      [1, 9],
+      [2, 12],
+    ] as const) {
+      await pressGamepadButton(page, padIndex, buttonIndex);
     }
     await expect(page.locator(".party-panel .chip")).toHaveText("6 / 6 penguins");
     await waitForUi(
