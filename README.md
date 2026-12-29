@@ -11,24 +11,26 @@ multiplayer.
 Every pull request gets a preview at `https://woyken.github.io/project-icicle-break/pr-preview/pr-<number>/`
 (also posted as a comment on the PR). Previews are removed automatically when the PR closes.
 
-> **Status — M1 + M2 + M3 online multiplayer complete on this branch:** a full run is playable
-> solo, locally with up to 6 penguins on one device, or **online with up to 6 penguins across
-> devices** — create a room, share its link/QR, and play together over WebRTC (Trystero/Nostr
-> signalling, host-authoritative 30 Hz sim, 15 Hz binary snapshots, 20 Hz inputs, 120 ms
-> interpolation). Includes 18 items, 4 weapons, 3 set bonuses, all enemies + Big Frost,
-> freeze/thaw/carry/frostbite, weather/FX, and bundled chiptune music + 40 SFX.
+> **Status — M1 + M2 + M3 hostless online multiplayer complete on this branch:** a full run is
+> playable solo, locally with up to 6 penguins on one device, or **online with up to 6 penguins
+> across devices** — create a room, share its link/QR, and play together as equal peers over
+> WebRTC (Trystero/Nostr signalling, no permanent host, temporary simulation leader with
+> automatic takeover, full-state replication for failover + reload resume, 15 Hz binary
+> snapshots, 20 Hz inputs, 120 ms interpolation). Includes 18 items, 4 weapons, 3 set bonuses,
+> all enemies + Big Frost, freeze/thaw/carry/frostbite, weather/FX, and bundled chiptune music +
+> 40 SFX.
 
 ## Screenshots
 
-| Moonlit snowfield                                                                                           | Igloo interior & offers                                                                                        |
-| ----------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| ![Glowing igloo on the blue-hour snowfield](docs/screenshots/field-igloo.png)                               | ![Igloo interior with three offers, chest and exit mat](docs/screenshots/igloo-interior.png)                   |
-| **Contextual item card**                                                                                    | **Big Frost's Blizzard Roar**                                                                                  |
-| ![Ground-item card for Snowman's Coat](docs/screenshots/item-card.png)                                      | ![Big Frost roaring in the arena](docs/screenshots/boss-big-frost.png)                                         |
-| **Victory results**                                                                                         | **Phone landscape with touch controls**                                                                        |
-| ![Victory results screen](docs/screenshots/victory.png)                                                     | ![Mobile landscape item card showing Pick up Use](docs/screenshots/mobile-touch.png)                           |
-| **Online host lobby — link + QR + roster**                                                                  | **Guest lobby — joined and waiting for host**                                                                  |
-| ![Host lobby with invite link, QR code, devices and Start run](docs/screenshots/multiplayer-host-lobby.png) | ![Guest lobby showing host and guest penguins, waiting for host](docs/screenshots/multiplayer-guest-lobby.png) |
+| Moonlit snowfield                                                                                      | Igloo interior & offers                                                                               |
+| ------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| ![Glowing igloo on the blue-hour snowfield](docs/screenshots/field-igloo.png)                          | ![Igloo interior with three offers, chest and exit mat](docs/screenshots/igloo-interior.png)          |
+| **Contextual item card**                                                                               | **Big Frost's Blizzard Roar**                                                                         |
+| ![Ground-item card for Snowman's Coat](docs/screenshots/item-card.png)                                 | ![Big Frost roaring in the arena](docs/screenshots/boss-big-frost.png)                                |
+| **Victory results**                                                                                    | **Phone landscape with touch controls**                                                               |
+| ![Victory results screen](docs/screenshots/victory.png)                                                | ![Mobile landscape item card showing Pick up Use](docs/screenshots/mobile-touch.png)                  |
+| **Peer lobby — link + QR + roster**                                                                    | **Joined peer lobby — equal party view**                                                              |
+| ![Lobby with invite link, QR code, devices and Start run](docs/screenshots/multiplayer-host-lobby.png) | ![Joined lobby showing both peer devices and Start run](docs/screenshots/multiplayer-guest-lobby.png) |
 
 ## Play
 
@@ -37,18 +39,26 @@ Every pull request gets a preview at `https://woyken.github.io/project-icicle-br
 1. Run `pnpm dev` (or open the live/PR-preview URL) and press **Play**.
 2. Optionally add local penguins in **Base Camp** (up to 6), then **Start run**.
 
-### Online multiplayer (2–6 penguins across devices)
+### Online multiplayer (2–6 penguins across devices, peer-to-peer)
 
 1. On the title screen enter your name and press **Create room**.
 2. In **Base Camp** share the invite link, room code or **QR** — each other device opens the link
-   (or enters the code) and presses **Join**. Guests can add local penguins too; the roster is
-   capped at 6 penguins total.
-3. The host presses **Start run**. The host runs the authoritative simulation; guests see the
-   world through interpolated 15 Hz snapshots and steer their own penguins with the same
-   controls.
-4. Win or wipe: the results screen returns everyone to the same lobby for another run. If the
-   host leaves, guests see “Host left the game”; a 7th penguin gets “Room is full (6 penguins)”.
-   A disconnected guest can rejoin before the interior exit to resume their penguin.
+   (or enters the code) and presses **Join**. Every device is an equal peer: anyone can add
+   local penguins, start a run, or bring the room back to Base Camp; the roster is capped at 6
+   penguins total.
+3. Press **Start run** to ready up (a ✓ badge appears on your device). Once at least half the
+   devices in the room are ready (rounded up: 1 of 2, 2 of 3, 2 of 4…), a **5-second countdown**
+   starts; if support drops below half, the countdown cancels. When it finishes, all devices
+   enter the run. One peer temporarily drives the 30 Hz simulation while every peer keeps a
+   full replicated copy; the others see the world through interpolated 15 Hz snapshots and steer
+   their own penguins with the same controls.
+4. Win or wipe: the results screen returns everyone to the same lobby for another run. There is
+   no permanent host: if the peer running the simulation leaves or reloads, another peer takes
+   over automatically, the run keeps going, and a reloaded page rejoins the same room and
+   resumes its own penguins. Anyone opening the room link while a game is already running joins
+   the lobby as a waiting peer and sees “Game in progress — waiting for it to end…”, then joins
+   the next run; refreshing that page rejoins the wait automatically. A 7th penguin gets “Room
+   is full (6 penguins)”.
 
 ### The run
 
@@ -77,23 +87,32 @@ camera; full dynamic split view remains a later pass.
 
 ### Online multiplayer (M3)
 
-- **Trystero 0.27 P2P rooms:** `appId: woyken/project-icicle-break`, Nostr signalling, verified
-  host via the `roles` plugin, `maxUsers: 6`, open-to-link rooms, no game server.
+- **Trystero 0.27 P2P rooms:** `appId: woyken/project-icicle-break`, Nostr signalling,
+  `maxUsers: 6`, open-to-link rooms, plain room ids, no game server, no permanent host role and
+  no `roles` plugin — every device joins as an equal peer.
 - **Lobby & invites:** room link (`?room=<id>`), copy button, QR code (rendered with `qrcode`),
-  device-grouped roster (host + guests), editable local penguins, read-only remote penguins,
-  connection/signalling status, host-only Start run, guest “Waiting for host”.
-- **Host-authoritative sync:** host runs the 30 Hz sim; guests send binary inputs at 20 Hz
-  (plus on change) and receive compact binary snapshots at 15 Hz with 120 ms interpolation
-  (≤ 50 ms extrapolation), event ids so SFX/FX play once, and JSON structural sync on phase/leg/
-  layout changes. Guest view feeds the same renderer, HUD, audio and results overlay.
+  device-grouped roster shared by every peer, editable local penguins, read-only remote
+  penguins, connection/signalling status, Start run/Ready toggle with ✓ badges on every device,
+  half-the-devices ready threshold and a synced 5-second start countdown (cancels if readiness
+  drops below half). Joining or refreshing while a run is active waits in the lobby with a
+  “Game in progress” status until the run returns everyone to Base Camp.
+- **Leaderless sync:** one peer is elected as a temporary simulation leader per run (epoch 1),
+  runs the 30 Hz sim, broadcasts compact binary snapshots at 15 Hz with 120 ms interpolation
+  (≤ 50 ms extrapolation), event ids so SFX/FX play once, and structural updates on phase/leg/
+  layout changes. All peers receive the full authoritative RunState every ~350 ms for failover;
+  when the leader drops, the remaining peers deterministically promote one of themselves with
+  the next epoch and continue from the replicated state. Followers send binary inputs at 20 Hz
+  (plus on change) to the current leader.
 - **Live party management:** add/remove/rename local penguins while waiting in the lobby syncs
   live to every device; 6-penguin total cap; 7th joiner rejected with “Room is full (6 penguins)”;
-  joining mid-run rejected with “Run in progress”.
-- **Resilience:** guest disconnect marks their penguins disconnected (enemies ignore them; run
-  ends if nobody can act); rejoining the same room before the interior exit restores control via
-  a stored resume token; unrejoined seats are freed at the interior exit. Host leaving shows
-  “Host left the game” and returns guests to the title. Any player can send the room back to
-  lobby from results (same room, new run).
+  joining mid-run is allowed as a waiting lobby peer (not added to the current run) and joins
+  the next run when the active game ends.
+- **Reload & resume:** the active room, stable per-tab client id, party and latest replicated
+  run are saved in sessionStorage; reloading a page rejoins the same room, resumes the run if
+  it is still active, and reclaims that device's penguins via its resume token, whether it was
+  the creator, the leader or a follower. If a peer leaves mid-run, its penguins are marked
+  disconnected (enemies ignore them; run ends only if nobody can act). Any peer can send the
+  room back to lobby from results (same room, new run) or start another run.
 - **Still pending from the wider M3 wishlist:** dynamic split view (local multi-penguin still
   uses one fitted camera) and full gamepad-only lobby navigation.
 
@@ -145,8 +164,8 @@ camera; full dynamic split view remains a later pass.
 - [`docs/requirements.md`](docs/requirements.md) — frozen requirements (D1–D29, catalog, enemy roster).
 - [`docs/spec.md`](docs/spec.md) — implementation spec: numbers, rules, protocol, milestones.
 - [`docs/impl-contracts.md`](docs/impl-contracts.md) — module contracts used while building M1/M2.
-- [`docs/mp-contract.md`](docs/mp-contract.md) — M3 networking protocol, host/guest session
-  contracts and multiplayer test plan.
+- [`docs/mp-contract.md`](docs/mp-contract.md) — M3 hostless peer-to-peer networking contract
+  (`PeerNet` rooms, replication/failover, reload resume and multiplayer test plan).
 
 ## Development
 
@@ -172,9 +191,10 @@ python tools/audio/generate.py # regenerate music + SFX
 - **Toolchain:** Vite+ (`vite-plus` 1.12: Vite 8 + Rolldown, Vitest 5, Oxlint, Oxfmt)
 - **UI:** Solid 2 (`solid-js`, `@solidjs/web`, `@solidjs/vite-plugin`)
 - **Renderer:** PixiJS 8 (2D isometric pixel sprites, pooled tiles/particles, WebGL with Canvas fallback)
-- **Simulation:** in-house pure TypeScript, host-authoritative; 30 Hz fixed step, seeded per-leg RNG
-- **Networking:** Trystero 0.27 (Nostr signalling + WebRTC data channels), host-authoritative,
-  binary snapshots/inputs, up to 6 penguins across devices; `qrcode` for invite QRs
+- **Simulation:** in-house pure TypeScript; 30 Hz fixed step, seeded per-leg RNG
+- **Networking:** Trystero 0.27 (Nostr signalling + WebRTC data channels), hostless peer-to-peer
+  mesh with temporary simulation leader + automatic failover, replicated full state, binary
+  snapshots/inputs, up to 6 penguins across devices; `qrcode` for invite QRs
 
 ### Layout
 
@@ -182,9 +202,9 @@ python tools/audio/generate.py # regenerate music + SFX
 src/
   app/        Solid shell: Landing (local + Create/Join room), Lobby (link/QR + device roster),
               GameScreen, HUD, item card, results, system modals, touch controls
-  state/      session loop (fixed 30 Hz accumulator; host + interpolated guest modes), netState,
+  state/      session loop (fixed 30 Hz accumulator; local + leader/follower modes), netState,
               HUD view models, debug hooks, app state
-  net/        Trystero rooms, binary snapshot/input codec, protocol helpers, host/guest sessions
+  net/        Trystero rooms, binary snapshot/input codec, protocol helpers, hostless peer session
   input/      keyboard / gamepad mapping + DOM input manager
   render/     PixiStage (layers, camera, weather, aurora, FX, telegraphs, transitions, indicators)
   audio/      Web Audio engine + manifests/tests
@@ -203,23 +223,21 @@ docs/         requirements, spec, implementation + multiplayer contracts, review
 
 ### Testing & CI/CD
 
-- **530 unit/component tests across 26 files** cover heat math, thaw/carry/frostbite, all 18
+- **521 unit/component tests across 26 files** cover heat math, thaw/carry/frostbite, all 18
   items and set bonuses, weapons + pierce + Flurry, enemy/boss AI, offers/chests/swap, exit
   timer, spawning, leg/room generation, audio mapping/payload budget, HUD models, input mapping,
-  camera/boss/weather/transition math, the binary multiplayer codec + host/guest session logic
-  (fake-room integration tests), plus a legitimate no-cheat `step()` full-run bot to victory and
-  full SFX event coverage.
+  camera/boss/weather/transition math, the binary multiplayer codec + hostless peer session
+  logic (fake-room integration tests: admission, failover, reload resume), plus a legitimate
+  no-cheat `step()` full-run bot to victory and full SFX event coverage.
 - **Playwright E2E** runs on Chromium desktop and mobile-landscape: landing/lobby/game flows,
   real keyboard movement, pause/mute, item card, chest/swap, majority countdown reset, full run
   to victory and wipe via debug hooks, touch controls (including quick-tap latch), boss intro
   framing and portrait guard. Multiplayer specs use two/three isolated browser contexts plus an
-  in-process local Nostr relay: host room creation with link/QR, guest join, live roster sync,
-  guest input → host state, online run through igloos/legs/boss to Victory, guest-requested
-  return to lobby, second run, 6-penguin cap / room-full rejection, host-left modal, and debug
-  finish-result mirroring. **42 passing tests** locally (30 project-inapplicable skips); **37
-  active tests** in the CI-mode software run, all green. Production builds use Trystero's
-  default public Nostr relays for signalling (no game server); some browser relay connection
-  warnings can appear if an individual public relay is down, while others carry the room.
+  in-process local Nostr relay: room creation with link/QR, peer join, live roster sync, peer
+  input → leader state, online run through igloos/legs/boss to Victory, any-peer return to
+  lobby, second run, 6-penguin cap / room-full rejection, room survival when the creator
+  leaves, full page reload rejoining the room and resuming an active run across leader
+  handover, and debug finish-result mirroring.
 - `.github/workflows/ci.yml` — on PRs and `main`: `vp check`, `vp test run`, `vp build`,
   Playwright (desktop + mobile-landscape).
 - `.github/workflows/pages.yml` — on push to `main`: gates + deploy `dist/` to the root of

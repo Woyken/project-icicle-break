@@ -102,6 +102,7 @@ export interface RosterDeviceLike {
   label: string;
   isHost: boolean;
   connected: boolean;
+  ready?: boolean;
   penguins: readonly RosterPenguinLike[];
 }
 
@@ -169,7 +170,7 @@ export function partyCapacity(
 // ---------------------------------------------------------------------------
 
 export interface NetStatusInput {
-  role: "host" | "guest";
+  role: "peer" | "host" | "guest";
   status: "connecting" | "hosting" | "connected" | "error";
   deviceCount: number;
   penguinCount: number;
@@ -185,6 +186,14 @@ export function netStatusLine(input: NetStatusInput): string {
   const devices = Math.max(0, Math.trunc(input.deviceCount));
   const penguins = Math.max(0, Math.trunc(input.penguinCount));
   const error = input.error?.trim() ?? "";
+  if (input.role === "peer") {
+    if (input.status === "error") return `Connection error${error ? `: ${error}` : ""}`;
+    if (input.status === "connecting") return "Connecting… finding peers";
+    if (devices > 1) {
+      return `Connected · ${plural(devices, "device")} · ${plural(penguins, "penguin")} · peer-to-peer`;
+    }
+    return `Room open · ${plural(devices, "device")} · ${plural(penguins, "penguin")} · waiting for peers`;
+  }
   if (input.role === "host") {
     if (input.status === "error") return `Hosting · connection error${error ? `: ${error}` : ""}`;
     if (input.status === "connecting") return "Connecting… opening the room";
@@ -198,25 +207,25 @@ export function netStatusLine(input: NetStatusInput): string {
   return `Connected · ${plural(devices, "device")} · ${plural(penguins, "penguin")}`;
 }
 
-/** Guests see a waiting note instead of the Start button. */
+/** Legacy helper kept for callers that still describe a waiting guest/lobby state. */
 export function waitingHintForGuest(
   status: "connecting" | "hosting" | "connected" | "error" = "connected",
 ): string {
   return status === "connecting"
-    ? "Connecting to the host's room…"
+    ? "Connecting to the room…"
     : status === "error"
-      ? "Connection trouble — waiting for the host…"
-      : "Waiting for host to start the run…";
+      ? "Connection trouble — reconnecting…"
+      : "Waiting for the room to be ready…";
 }
 
-/** Hosts may start a run whenever the room has 1..6 penguins and the room is live. */
+/** Any peer may start a run whenever the room has 1..6 penguins and is live. */
 export function canHostStart(
-  role: "host" | "guest",
+  role: "peer" | "host" | "guest",
   totalPenguins: number,
-  status: "connecting" | "hosting" | "connected" | "error" = "hosting",
+  status: "connecting" | "hosting" | "connected" | "error" = "connected",
 ): boolean {
   return (
-    role === "host" &&
+    (role === "peer" || role === "host") &&
     status !== "connecting" &&
     status !== "error" &&
     Number.isFinite(totalPenguins) &&

@@ -19,8 +19,7 @@
 
 import { createSignal } from "solid-js";
 import { createPixiStage, type PixiStage } from "../render/PixiStage";
-import type { GuestNet } from "../net/guestSession";
-import type { HostNet } from "../net/hostSession";
+import type { PeerNet, PeerRunContext } from "../net/peerSession";
 import { buildViewSnapshot, structuralSignature } from "../net/protocol";
 import type { CreateRunPlayer } from "../sim/createRun";
 import { createRun } from "../sim/createRun";
@@ -46,13 +45,13 @@ const MAX_REAL_DT = 0.25;
 const MAX_RENDER_DT = 0.05;
 /** Host keeps at most this many un-sent events (2 ticks at 30 Hz is normally < 100). */
 const MAX_HOST_EVENT_QUEUE = 256;
-/** Guest input packets: ~20 Hz while playing, plus immediately on any input change. */
-const GUEST_INPUT_INTERVAL_MS = 50;
+/** Follower input packets: ~20 Hz while playing, plus immediately on any input change. */
+const FOLLOWER_INPUT_INTERVAL_MS = 50;
 
 type MusicTrack = Parameters<typeof audioBridge.playMusic>[0];
-type GuestInputEntry = Parameters<GuestNet["sendInputs"]>[0][number];
+type PeerInputEntry = Parameters<PeerNet["sendInputs"]>[0][number];
 
-export type SessionMode = "local" | "host" | "guest";
+export type SessionMode = "local" | "leader" | "follower";
 
 interface ExitRect {
   x: number;
@@ -76,8 +75,7 @@ class GameSession {
   speed = 1;
 
   private mode: SessionMode = "local";
-  private hostNet: HostNet | null = null;
-  private guestNet: GuestNet | null = null;
+  private peerNet: PeerNet | null = null;
 
   private host: HTMLElement | null = null;
   private stage: PixiStage | null = null;
@@ -99,18 +97,16 @@ class GameSession {
   /** Phase the trackers were last synchronised with (detects debug-forced phase jumps too). */
   private phaseSeen: RunPhase = "field";
 
-  // Host-only networking state.
-  private hostEvents = new Map<number, SimEvent>();
-  private hostTicksSinceSnapshot = 0;
-  private hostStructureSig = "";
-  private hostPeerByPenguin: Record<number, string> = {};
-  private disconnectedPeers = new Set<string>();
-  private hostPendingResync = false;
+  // Leader-only networking state.
+  private leaderEvents = new Map<number, SimEvent>();
+  private leaderTicksSinceSnapshot = 0;
+  private leaderStructureSig = "";
+  private leaderPendingResync = false;
 
-  // Guest-only networking state.
-  private guestLastSendMs = -1;
-  private guestLastSentKey = "";
-  private guestInputSeq = 0;
+  // Follower-only networking state.
+  private followerLastSendMs = -1;
+  private followerLastSentKey = "";
+  private followerInputSeq = 0;
 
   // ------------------------------------------------------------------ setup
   /** Creates a fresh local run. Safe to call while attached (restarts the loop). */
@@ -145,11 +141,11 @@ class GameSession {
   }
 
   /**
-   * Hosts an authoritative network run. The caller creates `state` from
-   * `hostNet.getRunPlayers()`; this method wires tick/network sync, binds
-   * HostNet to the run and starts the loop (if the canvas is already attached).
+   * Starts a new online run driven by this peer. Any peer may call this from
+   * the lobby; it publishes the run through PeerNet and becomes the temporary
+   * simulation leader (epoch 1).
    */
-  startHostRun(state: RunState, hostNet: HostNet): RunState {
+  startLeaderRun(state: RunState, peerNet: PeerNet): RunState {
     this.stopLoop();
     this.pendingEvents = [];
     this.acc = 0;
@@ -160,30 +156,38 @@ class GameSession {
     this.input?.resetTouch();
     this.clearNetState();
 
-    this.mode = "host";
-    this.hostNet = hostNet;
+    peerNet.startRun(state);
+    return this.enterLeaderRun(state, peerNet);
+  }
+
+  /**
+   * Restores/enters a run as leader after the full authoritative state was
+   * replicated (e.g. this device reloaded and was the only survivor). Does not
+   * announce a new run: PeerNet already holds the current run meta.
+   */
+  enterLeaderRun(state: RunState, peerNet: PeerNet): RunState {
+    this.mode = "leader";
+    this.peerNet = peerNet;
     this.state = state;
-    hostNet.startRun(state);
-    this.localIds = hostNet.getLocalPenguinIds().slice();
-    let peerMap: Record<number, string> = {};
+    let ids: number[] = [];
     try {
-      for (const player of hostNet.getRunPlayers()) peerMap[player.id] = player.peerId;
+      ids = peerNet.getLocalIds().slice();
     } catch {
-      peerMap = {};
+      ids = [];
     }
-    this.hostPeerByPenguin = peerMap;
-    this.hostStructureSig = safeSignature(state);
-    this.hostEvents.clear();
-    this.hostTicksSinceSnapshot = 0;
-    this.hostPendingResync = false;
-    this.disconnectedPeers.clear();
+    this.localIds = ids;
+    this.leaderStructureSig = safeSignature(state);
+    this.leaderEvents.clear();
+    this.leaderTicksSinceSnapshot = 0;
+    this.leaderPendingResync = false;
 
     this.resetTrackers();
-    this.exitRect = null;
+    this.exitRect = state.interior ? { ...state.interior.exit } : null;
     this.phaseSeen = state.phase;
+    this.seedTrackersForPhase(state);
     this.pausedNow = false;
     setPausedSignal(false);
-    setResultSignal(null);
+    setResultSignal(state.result ? { ...state.result } : null);
     setHud(EMPTY_HUD);
     audioBridge.playMusic(this.musicForPhase(state.phase, state.result?.victory === true));
     this.updateHud(true);
@@ -192,10 +196,11 @@ class GameSession {
   }
 
   /**
-   * Joins a network run as a guest: no simulation locally — the loop samples the
-   * interpolated view from GuestNet, plays its events and sends local inputs.
+   * Joins a network run as a follower: no simulation locally — the loop
+   * samples the interpolated view from PeerNet, plays its events and sends
+   * local inputs to the temporary leader.
    */
-  enterGuest(guestNet: GuestNet, initialState: RunState): RunState {
+  enterFollower(peerNet: PeerNet, initialState: RunState): RunState {
     this.stopLoop();
     this.pendingEvents = [];
     this.acc = 0;
@@ -206,24 +211,24 @@ class GameSession {
     this.input?.resetTouch();
     this.clearNetState();
 
-    this.mode = "guest";
-    this.guestNet = guestNet;
+    this.mode = "follower";
+    this.peerNet = peerNet;
     this.state = initialState;
     let ids: number[] = [];
     try {
-      ids = guestNet.getLocalIds().slice();
+      ids = peerNet.getLocalIds().slice();
     } catch {
       ids = [];
     }
     this.localIds = ids;
     this.resetTrackers();
-    this.exitRect = null;
+    this.exitRect = initialState.interior ? { ...initialState.interior.exit } : null;
     this.phaseSeen = initialState.phase;
     this.seedTrackersForPhase(initialState);
 
     this.pausedNow = false;
     setPausedSignal(false);
-    setResultSignal(null);
+    setResultSignal(initialState.result ? { ...initialState.result } : null);
     setHud(EMPTY_HUD);
     audioBridge.playMusic(
       this.musicForPhase(initialState.phase, initialState.result?.victory === true),
@@ -231,6 +236,59 @@ class GameSession {
     this.updateHud(true);
     if (this.host) this.beginLoop();
     return initialState;
+  }
+
+  /**
+   * PeerNet: leadership changed mid-run (automatic takeover or demotion).
+   * Switch between stepping the authoritative state and following snapshots.
+   */
+  handleLeaderChanged(ctx: PeerRunContext): void {
+    if (this.mode === "local") return;
+    const net = this.peerNet;
+    if (!net) return;
+    const prevMode = this.mode;
+    this.localIds = [...ctx.localIds];
+    this.state = ctx.state;
+
+    if (ctx.isLeader) {
+      this.mode = "leader";
+      if (prevMode !== "leader") {
+        this.leaderEvents.clear();
+        this.leaderTicksSinceSnapshot = 0;
+        this.leaderStructureSig = safeSignature(ctx.state);
+        this.leaderPendingResync = false;
+        this.pausedNow = false;
+        setPausedSignal(false);
+        this.acc = 0;
+        this.lastFrameMs = 0;
+        this.resetTrackers();
+        this.exitRect = ctx.state.interior ? { ...ctx.state.interior.exit } : null;
+        this.phaseSeen = ctx.state.phase;
+        this.seedTrackersForPhase(ctx.state);
+        setResultSignal(ctx.state.result ? { ...ctx.state.result } : null);
+        audioBridge.playMusic(
+          this.musicForPhase(ctx.state.phase, ctx.state.result?.victory === true),
+        );
+        this.updateHud(true);
+      }
+      return;
+    }
+
+    this.mode = "follower";
+    if (prevMode !== "follower") {
+      this.followerLastSendMs = -1;
+      this.followerLastSentKey = "";
+      this.followerInputSeq = 0;
+      this.resetTrackers();
+      this.exitRect = ctx.state.interior ? { ...ctx.state.interior.exit } : null;
+      this.phaseSeen = ctx.state.phase;
+      this.seedTrackersForPhase(ctx.state);
+      setResultSignal(ctx.state.result ? { ...ctx.state.result } : null);
+      audioBridge.playMusic(
+        this.musicForPhase(ctx.state.phase, ctx.state.result?.victory === true),
+      );
+      this.updateHud(true);
+    }
   }
 
   /** Builds the Pixi stage + input manager and starts the loop once a run exists. */
@@ -300,16 +358,14 @@ class GameSession {
 
   private clearNetState(): void {
     this.mode = "local";
-    this.hostNet = null;
-    this.guestNet = null;
-    this.hostEvents.clear();
-    this.hostTicksSinceSnapshot = 0;
-    this.hostStructureSig = "";
-    this.hostPeerByPenguin = {};
-    this.disconnectedPeers.clear();
-    this.hostPendingResync = false;
-    this.guestLastSendMs = -1;
-    this.guestLastSentKey = "";
+    this.peerNet = null;
+    this.leaderEvents.clear();
+    this.leaderTicksSinceSnapshot = 0;
+    this.leaderStructureSig = "";
+    this.leaderPendingResync = false;
+    this.followerLastSendMs = -1;
+    this.followerLastSentKey = "";
+    this.followerInputSeq = 0;
   }
 
   private resetTrackers(): void {
@@ -346,21 +402,16 @@ class GameSession {
     return this.mode;
   }
 
-  get isGuest(): boolean {
-    return this.mode === "guest";
-  }
-
   // ------------------------------------------------------ net event handlers
   /**
-   * Host: a guest device dropped mid-run. Its penguins become `disconnected`
-   * (immobile, ignored by enemies, kept at their current heat); anything they
-   * were carrying or being carried by is unlinked safely.
+   * Leader: a participant device dropped mid-run. Its penguins become
+   * `disconnected` (immobile, ignored by enemies, kept at their current heat);
+   * anything they were carrying or being carried by is unlinked safely.
    */
-  handlePeerLeftDuringRun(peerId: string, penguinIds: readonly number[]): void {
-    if (this.mode !== "host") return;
+  handlePeerLeftDuringRun(_clientId: string, penguinIds: readonly number[]): void {
+    if (this.mode !== "leader") return;
     const state = this.state;
     if (!state || state.phase === "results") return;
-    this.disconnectedPeers.add(peerId);
     const ids = new Set(penguinIds);
     for (const penguin of state.penguins) {
       if (!ids.has(penguin.id)) continue;
@@ -381,13 +432,12 @@ class GameSession {
       penguin.interactPressed = false;
       penguin.interactWasDown = false;
     }
-    this.hostPendingResync = true;
+    this.leaderPendingResync = true;
   }
 
-  /** Host: a disconnected guest reconnected with its resume token. */
-  handlePeerResumed(peerId: string, penguinIds: readonly number[]): void {
-    if (this.mode !== "host") return;
-    this.disconnectedPeers.delete(peerId);
+  /** Leader: a disconnected peer reconnected with its resume token. */
+  handlePeerResumed(_clientId: string, penguinIds: readonly number[]): void {
+    if (this.mode !== "leader") return;
     const state = this.state;
     if (!state || state.phase === "results") return;
     const ids = new Set(penguinIds);
@@ -405,34 +455,27 @@ class GameSession {
       penguin.carriedBy = null;
       if (state.phase === "igloo_interior") penguin.heat = penguin.maxHeat;
     }
-    this.hostPendingResync = true;
+    this.leaderPendingResync = true;
   }
 
   /**
-   * Host: immediately flush a structural sync + snapshot to every guest.
-   *
-   * Normal phase changes are synced from `tickOnce()`; this path covers state
-   * changes that land outside a step (debug `killBoss()` / interior `wipe()`
-   * call `finishRun()` directly, jumping to `results`). Any events queued since
-   * the last snapshot (plus explicit `events`) ride along, then the queue is
-   * cleared. Safe to call in local/guest mode (no-op) and harmless if the
-   * regular step sync already sent a snapshot for this state.
+   * Leader: immediately flush a structural sync + snapshot to every follower.
+   * Covers state changes outside a step (debug killBoss/wipe call finishRun()
+   * directly); harmless if the regular step sync already sent a snapshot.
    */
-  flushHostSync(events: SimEvent[] = []): boolean {
-    const net = this.hostNet;
+  flushPeerSync(events: SimEvent[] = []): boolean {
+    const net = this.peerNet;
     const state = this.state;
-    if (this.mode !== "host" || !net || !state) return false;
-    for (const event of events) this.hostEvents.set(event.id, event);
-    if (this.hostEvents.size > MAX_HOST_EVENT_QUEUE) {
-      const keep = [...this.hostEvents.values()].slice(-MAX_HOST_EVENT_QUEUE);
-      this.hostEvents = new Map(keep.map((event) => [event.id, event]));
+    if (this.mode !== "leader" || !net || !state) return false;
+    for (const event of events) this.leaderEvents.set(event.id, event);
+    if (this.leaderEvents.size > MAX_HOST_EVENT_QUEUE) {
+      const keep = [...this.leaderEvents.values()].slice(-MAX_HOST_EVENT_QUEUE);
+      this.leaderEvents = new Map(keep.map((event) => [event.id, event]));
     }
-    const pending = [...this.hostEvents.values()];
-    this.hostEvents.clear();
-    this.hostTicksSinceSnapshot = 0;
-    this.hostStructureSig = safeSignature(state);
-    // The host handled the phase transition locally (results signal/audio);
-    // keep the tracker in step so the frame safety net doesn't resend.
+    const pending = [...this.leaderEvents.values()];
+    this.leaderEvents.clear();
+    this.leaderTicksSinceSnapshot = 0;
+    this.leaderStructureSig = safeSignature(state);
     this.phaseSeen = state.phase;
     try {
       const snapshot = buildViewSnapshot(state, pending);
@@ -459,8 +502,8 @@ class GameSession {
     if (next) {
       this.input?.resetTouch();
       this.acc = 0;
-      // Guest pause is a local overlay only: tell the host our penguins stopped.
-      if (this.mode === "guest") this.sendGuestInputs(this.lastFrameMs || 0, "neutral");
+      // Follower pause is a local overlay only: tell the leader our penguins stopped.
+      if (this.mode === "follower") this.sendFollowerInputs(this.lastFrameMs || 0, "neutral");
     }
     audioBridge.playUiSfx(next ? "ui_move" : "ui_confirm");
   }
@@ -519,8 +562,8 @@ class GameSession {
     const renderDt = Math.min(realDt, MAX_RENDER_DT);
     this.elapsed += renderDt;
 
-    if (this.mode === "guest") {
-      this.guestFrame(nowMs, renderDt);
+    if (this.mode === "follower") {
+      this.followerFrame(nowMs, renderDt);
       return;
     }
 
@@ -547,16 +590,16 @@ class GameSession {
     // Safety net: a phase jump to `results` outside tickOnce (debug finishRun)
     // stops stepping, so tickOnce's sync would never run. Flush it from the
     // frame loop as soon as we notice the phase moved past what we synced.
-    if (this.mode === "host" && state.phase === "results" && this.phaseSeen !== "results") {
-      this.flushHostSync();
+    if (this.mode === "leader" && state.phase === "results" && this.phaseSeen !== "results") {
+      this.flushPeerSync();
     }
 
     this.renderAndHud(renderDt);
   };
 
-  /** Guest frame: sample interpolated view → events → send inputs → render. */
-  private guestFrame(nowMs: number, renderDt: number): void {
-    const net = this.guestNet;
+  /** Follower frame: sample interpolated view → events → send inputs → render. */
+  private followerFrame(nowMs: number, renderDt: number): void {
+    const net = this.peerNet;
     if (!net) return;
 
     let sampled: RunState | null = null;
@@ -565,7 +608,7 @@ class GameSession {
     } catch {
       sampled = null;
     }
-    if (sampled) this.applyGuestView(sampled);
+    if (sampled) this.applyFollowerView(sampled);
 
     let events: SimEvent[] = [];
     try {
@@ -581,12 +624,12 @@ class GameSession {
       this.pendingEvents.splice(0, this.pendingEvents.length - MAX_EVENTS_PER_FRAME);
     }
 
-    this.sendGuestInputs(nowMs, "auto");
+    this.sendFollowerInputs(nowMs, "auto");
     this.renderAndHud(renderDt);
   }
 
-  /** Applies one freshly sampled guest view state; runs the same phase trackers as host. */
-  private applyGuestView(next: RunState): void {
+  /** Applies one freshly sampled follower view state; runs the same phase trackers as leader. */
+  private applyFollowerView(next: RunState): void {
     const prevState = this.state;
     const prevPhase = this.phaseSeen;
     const prevInterior = prevState?.interior ?? null;
@@ -613,9 +656,9 @@ class GameSession {
     }
   }
 
-  /** Guest → host input packets: ~20 Hz while locally unpaused, plus on every change. */
-  private sendGuestInputs(nowMs: number, mode: "auto" | "neutral"): void {
-    const net = this.guestNet;
+  /** Follower → leader input packets: ~20 Hz while locally unpaused, plus on every change. */
+  private sendFollowerInputs(nowMs: number, mode: "auto" | "neutral"): void {
+    const net = this.peerNet;
     const state = this.state;
     if (!net) return;
     const neutral = mode === "neutral";
@@ -624,34 +667,34 @@ class GameSession {
     if (ids.length === 0) return;
 
     const sampled = neutral || !this.input ? null : this.input.sample();
-    const entries: GuestInputEntry[] = [];
+    const entries: PeerInputEntry[] = [];
     let key = "";
     for (const id of ids) {
       const input = (sampled && sampled[id]) || { moveX: 0, moveY: 0, interact: false };
       const moveX = Number.isFinite(input.moveX) ? input.moveX : 0;
       const moveY = Number.isFinite(input.moveY) ? input.moveY : 0;
       const interact = input.interact === true;
-      entries.push({ id, seq: 0, moveX, moveY, interact } as GuestInputEntry);
+      entries.push({ id, seq: 0, moveX, moveY, interact } as PeerInputEntry);
       key += `${id}:${moveX.toFixed(3)},${moveY.toFixed(3)},${interact ? 1 : 0}|`;
     }
     const due =
       neutral ||
-      this.guestLastSendMs < 0 ||
-      nowMs - this.guestLastSendMs >= GUEST_INPUT_INTERVAL_MS;
-    const changed = key !== this.guestLastSentKey;
+      this.followerLastSendMs < 0 ||
+      nowMs - this.followerLastSendMs >= FOLLOWER_INPUT_INTERVAL_MS;
+    const changed = key !== this.followerLastSentKey;
     if (!due && !changed) return;
 
-    // Our own monotonic sequence number (shared by all local penguins of this guest).
-    this.guestInputSeq = (this.guestInputSeq + 1) & 0xffff;
-    const seq = this.guestInputSeq;
+    // Our own monotonic sequence number (shared by all local penguins of this device).
+    this.followerInputSeq = (this.followerInputSeq + 1) & 0xffff;
+    const seq = this.followerInputSeq;
     for (const entry of entries) (entry as { seq: number }).seq = seq;
     try {
       net.sendInputs(entries);
     } catch {
       // Net layer already gone — the next frames simply stop sending.
     }
-    this.guestLastSendMs = nowMs;
-    this.guestLastSentKey = key;
+    this.followerLastSendMs = nowMs;
+    this.followerLastSentKey = key;
   }
 
   /** Render + HUD update shared by every mode. */
@@ -676,13 +719,13 @@ class GameSession {
     this.updateHud(false);
   }
 
-  /** Local + host inputs for one fixed step (host merges remote guest inputs). */
+  /** Local + remote inputs for one fixed step (leader merges follower inputs). */
   private sampleInputsForTick(): Record<number, PlayerInput> {
     const local: Record<number, PlayerInput> = this.input ? this.input.sample() : {};
-    if (this.mode !== "host" || !this.hostNet) return local;
+    if (this.mode !== "leader" || !this.peerNet) return local;
     let remote: Record<number, PlayerInput> = {};
     try {
-      remote = this.hostNet.getRemoteInputs() ?? {};
+      remote = this.peerNet.getRemoteInputs() ?? {};
     } catch {
       remote = {};
     }
@@ -718,14 +761,14 @@ class GameSession {
     for (const event of events) {
       this.pendingEvents.push(event);
       audioBridge.handleSimEvent(event);
-      if (this.mode === "host") this.hostEvents.set(event.id, event);
+      if (this.mode === "leader") this.leaderEvents.set(event.id, event);
     }
     if (this.pendingEvents.length > MAX_EVENTS_PER_FRAME) {
       this.pendingEvents.splice(0, this.pendingEvents.length - MAX_EVENTS_PER_FRAME);
     }
-    if (this.mode === "host" && this.hostEvents.size > MAX_HOST_EVENT_QUEUE) {
-      const keep = [...this.hostEvents.values()].slice(-MAX_HOST_EVENT_QUEUE);
-      this.hostEvents = new Map(keep.map((event) => [event.id, event]));
+    if (this.mode === "leader" && this.leaderEvents.size > MAX_HOST_EVENT_QUEUE) {
+      const keep = [...this.leaderEvents.values()].slice(-MAX_HOST_EVENT_QUEUE);
+      this.leaderEvents = new Map(keep.map((event) => [event.id, event]));
     }
 
     // Exit majority broke → timer snapped back to 10 s: flash the reset message.
@@ -745,29 +788,24 @@ class GameSession {
       this.phaseSeen = state.phase;
     }
 
-    if (this.mode === "host") this.syncHostNet(state, prevPhase);
+    if (this.mode === "leader") this.syncLeaderNet(state, prevPhase);
   }
 
-  /** Host → guests: structural syncs on phase/layout changes + snapshots at 15 Hz. */
-  private syncHostNet(state: RunState, prevPhase: RunPhase): void {
-    const net = this.hostNet;
+  /** Leader → followers: structural syncs on phase/layout changes + snapshots at 15 Hz. */
+  private syncLeaderNet(state: RunState, prevPhase: RunPhase): void {
+    const net = this.peerNet;
     if (!net) return;
-
-    // Spec §5.2: guests still offline when the interior exit fires lose their seats.
-    if (prevPhase === "igloo_interior" && state.phase === "collapse") {
-      this.expireDisconnectedAfterInterior(state);
-    }
 
     const sig = safeSignature(state);
     const structureChanged =
-      state.phase !== prevPhase || sig !== this.hostStructureSig || this.hostPendingResync;
-    this.hostPendingResync = false;
+      state.phase !== prevPhase || sig !== this.leaderStructureSig || this.leaderPendingResync;
+    this.leaderPendingResync = false;
 
     if (structureChanged) {
-      this.hostStructureSig = sig;
-      const events = [...this.hostEvents.values()];
-      this.hostEvents.clear();
-      this.hostTicksSinceSnapshot = 0;
+      this.leaderStructureSig = sig;
+      const events = [...this.leaderEvents.values()];
+      this.leaderEvents.clear();
+      this.leaderTicksSinceSnapshot = 0;
       try {
         const snapshot = buildViewSnapshot(state, events);
         net.syncStructure(state, snapshot);
@@ -778,57 +816,17 @@ class GameSession {
       return;
     }
 
-    this.hostTicksSinceSnapshot += 1;
-    if (this.hostTicksSinceSnapshot >= 2) {
-      this.hostTicksSinceSnapshot = 0;
-      const events = [...this.hostEvents.values()];
-      this.hostEvents.clear();
+    this.leaderTicksSinceSnapshot += 1;
+    if (this.leaderTicksSinceSnapshot >= 2) {
+      this.leaderTicksSinceSnapshot = 0;
+      const events = [...this.leaderEvents.values()];
+      this.leaderEvents.clear();
       try {
         net.sendSnapshot(state, buildViewSnapshot(state, events));
       } catch {
         // ignore
       }
     }
-  }
-
-  /**
-   * After the igloo interior exits, devices that are still disconnected are
-   * expired from the room and their penguins removed from the party.
-   */
-  private expireDisconnectedAfterInterior(state: RunState): void {
-    const net = this.hostNet;
-    if (!net || this.disconnectedPeers.size === 0) return;
-
-    const removeIds = new Set<number>();
-    for (const [idKey, peerId] of Object.entries(this.hostPeerByPenguin)) {
-      if (this.disconnectedPeers.has(peerId)) removeIds.add(Number(idKey));
-    }
-    for (const peerId of [...this.disconnectedPeers]) {
-      try {
-        net.expireDisconnected(peerId);
-      } catch {
-        // ignore
-      }
-    }
-    this.disconnectedPeers.clear();
-    if (removeIds.size === 0) return;
-
-    // Detach carry links and drop pending personalised offers for removed penguins.
-    state.groundItems = state.groundItems.filter(
-      (item) => !(item.kind === "offer" && item.ownerId !== null && removeIds.has(item.ownerId)),
-    );
-    for (const penguin of state.penguins) {
-      if (penguin.carryingId !== null && removeIds.has(penguin.carryingId)) {
-        penguin.carryingId = null;
-        if (penguin.state === "carrying") penguin.state = "normal";
-      }
-      if (penguin.carriedBy !== null && removeIds.has(penguin.carriedBy)) {
-        penguin.carriedBy = null;
-      }
-    }
-    state.penguins = state.penguins.filter((penguin) => !removeIds.has(penguin.id));
-    for (const id of removeIds) delete this.hostPeerByPenguin[id];
-    this.hostPendingResync = true;
   }
 
   private onPhaseChange(prevPhase: RunPhase, state: RunState): void {

@@ -55,7 +55,7 @@ export default function OnlinePanel() {
         <h2 id="net-title" class="net-title">
           Play online
         </h2>
-        <span class="net-tag">Link · QR · up to 6 penguins</span>
+        <span class="net-tag">Peer-to-peer · no host · up to 6 penguins</span>
       </header>
       <div class="net-row">
         <button

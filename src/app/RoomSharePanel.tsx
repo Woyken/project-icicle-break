@@ -1,4 +1,5 @@
 import { Show, createSignal, onSettled } from "solid-js";
+
 import { playUiSfx } from "../state/audioBridge";
 import type { NetLobbyState } from "../state/netState";
 
@@ -32,7 +33,7 @@ async function copyText(text: string, fallbackInput?: HTMLInputElement | null): 
 
 /**
  * Online room share card: invite link, Copy, QR code and live room status.
- * Shown for host and guest in the net lobby.
+ * Every peer sees the same share card — there is no permanent host.
  */
 export default function RoomSharePanel(props: RoomSharePanelProps) {
   const [copied, setCopied] = createSignal(false);
@@ -54,18 +55,15 @@ export default function RoomSharePanel(props: RoomSharePanelProps) {
     }, 1600);
   };
 
-  const isHost = () => props.lobby.role === "host";
   const statusIsError = () => props.lobby.status === "error" || !!props.lobby.error;
 
   return (
     <section class="pixel-panel room-panel" aria-labelledby="room-title" data-testid="room-panel">
       <header class="panel-head">
         <h2 id="room-title" class="panel-title">
-          {isHost() ? "Your room" : "Room"}
+          Room
         </h2>
-        <span class={["chip", "room-role-chip", isHost() ? "host" : "guest"]}>
-          {isHost() ? "Hosting" : "Joined"}
-        </span>
+        <span class={["chip", "room-role-chip", "peer"]}>Peer-to-peer</span>
       </header>
 
       <p
@@ -133,11 +131,11 @@ export default function RoomSharePanel(props: RoomSharePanelProps) {
             Code <code data-testid="room-code">{props.lobby.roomId}</code> · share the link or QR —
             whoever opens it joins this room.
           </p>
-          <Show when={!isHost()}>
-            <p class="room-note">
-              Only the host can start the run. You can add local penguins here.
-            </p>
-          </Show>
+          <p class="room-note">
+            Everyone is an equal peer: press <strong>Start run</strong> to ready up — when at least
+            half the devices are ready, a 5-second countdown starts the run. Anyone can bring the
+            room back to Base Camp. If someone reloads or drops, the rest keep playing.
+          </p>
         </div>
       </div>
     </section>

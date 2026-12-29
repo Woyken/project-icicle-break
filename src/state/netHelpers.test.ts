@@ -239,11 +239,14 @@ describe("lobby status copy", () => {
     ).toBe("Connection error: host gone");
   });
 
-  it("waiting hint + host start gating", () => {
+  it("waiting hint + start gating", () => {
     expect(waitingHintForGuest("connecting")).toContain("Connecting");
-    expect(waitingHintForGuest("connected")).toContain("Waiting for host");
-    expect(waitingHintForGuest()).toContain("Waiting for host");
+    expect(waitingHintForGuest("connected")).toContain("Waiting for the room");
+    expect(waitingHintForGuest()).toContain("Waiting for the room");
 
+    expect(canHostStart("peer", 1, "connected")).toBe(true);
+    expect(canHostStart("peer", 6, "connected")).toBe(true);
+    expect(canHostStart("peer", 0, "connected")).toBe(false);
     expect(canHostStart("host", 1, "hosting")).toBe(true);
     expect(canHostStart("host", 6, "connected")).toBe(true);
     expect(canHostStart("host", 0, "hosting")).toBe(false);

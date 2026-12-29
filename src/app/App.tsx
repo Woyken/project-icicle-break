@@ -2,6 +2,7 @@ import { Show, createEffect, onSettled } from "solid-js";
 import { screen } from "../state/appState";
 import { initAudioBridge, stopMusic } from "../state/audioBridge";
 import { initTouchMode } from "../state/inputMode";
+import { resumeActiveRoom } from "../state/netState";
 import { result, session } from "../state/session";
 import GameScreen from "./GameScreen";
 import Landing from "./Landing";
@@ -16,6 +17,10 @@ export default function App() {
   onSettled(() => initAudioBridge());
   // Touch detection: coarse primary pointer, or the first real touch / pen event.
   onSettled(() => initTouchMode());
+  // Page reload inside a room: rejoin the same P2P room and resume the run if active.
+  onSettled(() => {
+    void resumeActiveRoom();
+  });
 
   // Menu screens (landing / lobby) are silent; the session owns music while in game.
   createEffect(

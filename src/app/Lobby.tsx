@@ -19,14 +19,13 @@ import {
   groupRoster,
   netStatusLine,
   partyCapacity,
-  waitingHintForGuest,
   type RosterDeviceLike,
 } from "../state/netHelpers";
 import {
-  hostStartRun,
   leaveRoomToLanding,
   netLobby,
   schedulePartySync,
+  setOnlineReady,
   syncLocalParty,
   type NetLobbyState,
 } from "../state/netState";
@@ -263,9 +262,14 @@ function RemoteDeviceGroup(props: { device: RosterDeviceLike }) {
     <li class="device-group remote" data-testid="device-remote">
       <div class="device-head">
         <span class={["device-badge", props.device.isHost ? "host" : "guest"]}>
-          {props.device.isHost ? "Host" : "Guest"}
+          {props.device.isHost ? "Leader" : "Peer"}
         </span>
         <span class="device-label">{props.device.label}</span>
+        <Show when={props.device.ready === true}>
+          <span class="device-ready" data-testid="ready-badge">
+            ✓ Ready
+          </span>
+        </Show>
         <span class="device-meta">
           <i class={["device-dot", { online: props.device.connected }]} aria-hidden="true" />
           {props.device.connected ? "online" : "offline"} · {props.device.penguins.length}{" "}
@@ -283,7 +287,7 @@ function RemoteDeviceGroup(props: { device: RosterDeviceLike }) {
                   fallback="🐧"
                   class="party-penguin"
                 />
-                <span class="party-tag">{props.device.isHost ? "HOST" : "GUEST"}</span>
+                <span class="party-tag">{props.device.isHost ? "LEAD" : "PEER"}</span>
               </div>
               <div class="party-info">
                 <span class="field-label party-label">Remote penguin</span>
@@ -304,14 +308,19 @@ function RemoteDeviceGroup(props: { device: RosterDeviceLike }) {
   );
 }
 
-function OwnDeviceGroup(props: { isHost: boolean; displayName: string }) {
+function OwnDeviceGroup(props: { isHost: boolean; isReady: boolean; displayName: string }) {
   return (
     <li class="device-group own" data-testid="device-own">
       <div class="device-head">
         <span class={["device-badge", props.isHost ? "host" : "guest", "own"]}>
-          {props.isHost ? "Host · You" : "Guest · You"}
+          {props.isHost ? "Leader · You" : "Peer · You"}
         </span>
         <span class="device-label">{props.displayName}'s device</span>
+        <Show when={props.isReady}>
+          <span class="device-ready" data-testid="ready-badge">
+            ✓ Ready
+          </span>
+        </Show>
         <span class="device-meta">
           <i class="device-dot online" aria-hidden="true" />
           {party.length} local {party.length === 1 ? "penguin" : "penguins"}
@@ -348,19 +357,25 @@ function NetLobbyBody(props: {
 }) {
   const groups = createMemo(() => groupRoster(props.lobby.devices, props.lobby.selfPeerId));
   const capacity = createMemo(() => partyCapacity(party.length, groups().remotePenguins));
-  const isHost = () => props.lobby.role === "host";
   const hasOwnDevice = () => props.lobby.devices.some((d) => d.peerId === props.lobby.selfPeerId);
   const ownLabel = () => party[0]?.name.trim() || defaultMemberName(0);
   const statusText = createMemo(() =>
     netStatusLine({
-      role: props.lobby.role,
+      role: "peer",
       status: props.lobby.status,
       deviceCount: props.lobby.devices.length,
       penguinCount: capacity().total,
       error: props.lobby.error,
     }),
   );
-  const startEnabled = () => canHostStart(props.lobby.role, capacity().total, props.lobby.status);
+  const gameInProgress = () => props.lobby.gameInProgress;
+  const selfReady = () => props.lobby.selfReady;
+  const countdownSeconds = () => {
+    const ms = props.lobby.countdownRemainingMs;
+    return ms === null ? null : Math.max(0, Math.ceil(ms / 1000));
+  };
+  const startEnabled = () =>
+    !gameInProgress() && canHostStart("peer", capacity().total, props.lobby.status);
   const totalLabel = () =>
     `${capacity().total === 1 ? "solo penguin" : `${capacity().total} penguins`}`;
 
@@ -382,12 +397,16 @@ function NetLobbyBody(props: {
                 when={device.peerId === props.lobby.selfPeerId}
                 fallback={<RemoteDeviceGroup device={device} />}
               >
-                <OwnDeviceGroup isHost={device.isHost} displayName={ownLabel()} />
+                <OwnDeviceGroup
+                  isHost={device.isHost}
+                  isReady={selfReady()}
+                  displayName={ownLabel()}
+                />
               </Show>
             )}
           </For>
           <Show when={!hasOwnDevice()}>
-            <OwnDeviceGroup isHost={isHost()} displayName={ownLabel()} />
+            <OwnDeviceGroup isHost={false} isReady={selfReady()} displayName={ownLabel()} />
           </Show>
         </ul>
         <div class="party-add-row">
@@ -419,33 +438,45 @@ function NetLobbyBody(props: {
             3 snowfields · 3 igloos · 1 Big Frost
           </h2>
           <Show
-            when={isHost()}
+            when={gameInProgress()}
             fallback={
               <>
-                <p class="waiting-hint" data-testid="waiting-for-host" role="status">
-                  {waitingHintForGuest(props.lobby.status)}
+                <button
+                  type="button"
+                  class={["btn", "btn-primary", "btn-start", { "is-ready": selfReady() }]}
+                  data-testid="start-run"
+                  data-ready={selfReady() ? "true" : "false"}
+                  aria-pressed={selfReady() ? "true" : "false"}
+                  disabled={!startEnabled()}
+                  onClick={props.startNetRun}
+                >
+                  <span class="btn-glyph" aria-hidden="true">
+                    {selfReady() ? "✓" : "▶"}
+                  </span>
+                  {selfReady() ? "Ready" : "Start run"}
+                </button>
+                <p class="ready-status" data-testid="ready-status" role="status">
+                  {props.lobby.readyCount} / {props.lobby.devices.length} ready · need{" "}
+                  {props.lobby.requiredReady} to start
                 </p>
+                <Show when={countdownSeconds() !== null}>
+                  <p class="start-countdown" data-testid="start-countdown" role="status">
+                    Starting in {countdownSeconds()}…
+                  </p>
+                </Show>
                 <p class="launch-note">
-                  The host starts the run for everyone. Add local penguins or rename them while you
-                  wait.
+                  Press <strong>Start run</strong> to ready up · at least half the devices must be
+                  ready · <kbd>Esc</kbd> / <kbd>P</kbd> pauses for you
                 </p>
               </>
             }
           >
-            <button
-              type="button"
-              class="btn btn-primary btn-start"
-              data-testid="start-run"
-              disabled={!startEnabled()}
-              onClick={props.startNetRun}
-            >
-              <span class="btn-glyph" aria-hidden="true">
-                ▶
-              </span>
-              Start run
-            </button>
+            <p class="waiting-hint game-in-progress" data-testid="game-in-progress" role="status">
+              Game in progress — waiting for it to end…
+            </p>
             <p class="launch-note">
-              Everyone in the room plays together · <kbd>Esc</kbd> / <kbd>P</kbd> pauses for you
+              You joined while a run is underway. You are still in the lobby and will join the next
+              run as soon as it ends.
             </p>
           </Show>
         </section>
@@ -514,12 +545,19 @@ export default function Lobby() {
 
   const startNetRun = () => {
     const lobby = netLobby();
-    if (!lobby || lobby.role !== "host") return;
+    if (
+      !lobby ||
+      lobby.status === "connecting" ||
+      lobby.status === "error" ||
+      lobby.gameInProgress
+    ) {
+      return;
+    }
     for (let i = 0; i < party.length; i++) commitPartyMemberName(i);
     syncLocalParty();
-    void hostStartRun().then((started) => {
-      if (started) playUiSfx("ui_confirm");
-    });
+    const nextReady = !lobby.selfReady;
+    setOnlineReady(nextReady);
+    playUiSfx(nextReady ? "ui_confirm" : "ui_move");
   };
 
   // Optional: pressing South (A) on an unassigned gamepad adds a local penguin.
