@@ -6,11 +6,40 @@
 import type { Boss, InteriorState, LegLayout, Penguin, PenguinState, RunPhase } from "../sim/types";
 import { groundToScreen } from "./iso";
 
-export type ColdStage = "calm" | "shiver" | "cold" | "downed" | "frozen" | "disconnected";
+export type ColdStage =
+  | "calm"
+  | "chilly"
+  | "shiver"
+  | "cold"
+  | "freezing"
+  | "critical"
+  | "downed"
+  | "frozen"
+  | "disconnected";
 
-/** heat / maxHeat thresholds from spec §5.1 (calm > 0.6 ≥ shiver > 0.3 ≥ cold). */
-export const COLD_CALM_THRESHOLD = 0.6;
-export const COLD_SHIVER_THRESHOLD = 0.3;
+/** Active (non-downed/frozen) cold tiers on heatFrac = heat / maxHeat. */
+export type ColdTier = "calm" | "chilly" | "shiver" | "cold" | "freezing" | "critical";
+
+/**
+ * Six gradual cold tiers on heatFrac (upper bound exclusive):
+ * calm > 0.80 ≥ chilly > 0.65 ≥ shiver > 0.45 ≥ cold > 0.30 ≥ freezing > 0.18 ≥ critical.
+ */
+export const COLD_CALM_THRESHOLD = 0.8;
+export const COLD_CHILLY_THRESHOLD = 0.65;
+export const COLD_SHIVER_THRESHOLD = 0.45;
+export const COLD_COLD_THRESHOLD = 0.3;
+export const COLD_FREEZING_THRESHOLD = 0.18;
+
+/** Deepest blue body tint at critical cold. */
+export const COLD_TINT_DEEP = 0x9cc6ff;
+/** Maximum shiver amplitudes (world px) — deliberately gentle. */
+export const COLD_SHIVER_AMP_MAX = 0.68;
+export const COLD_SHIVER_SPEED_MIN = 28;
+export const COLD_SHIVER_SPEED_MAX = 40;
+/** Peak frost overlay alpha near 0 heat. */
+export const COLD_FROST_ALPHA_MAX = 0.95;
+/** Peak halo opacity around the feet in the critical tier. */
+export const COLD_HALO_ALPHA_MAX = 0.7;
 
 export const MAX_SNOWFLAKES = 150;
 export const MAX_STREAKS = 60;
@@ -35,7 +64,18 @@ export function coldHeatFraction(heat: number, maxHeat: number): number {
   return clamp(heat / maxHeat, 0, 1);
 }
 
-/** Cold visual stage from penguin state + heat fraction (spec §5.1 / §8). */
+/** Active cold tier for a heat fraction (0..1): calm → chilly → shiver → cold → freezing → critical. */
+export function coldTierForFraction(frac: number): ColdTier {
+  const f = clamp(frac, 0, 1);
+  if (f > COLD_CALM_THRESHOLD) return "calm";
+  if (f > COLD_CHILLY_THRESHOLD) return "chilly";
+  if (f > COLD_SHIVER_THRESHOLD) return "shiver";
+  if (f > COLD_COLD_THRESHOLD) return "cold";
+  if (f > COLD_FREEZING_THRESHOLD) return "freezing";
+  return "critical";
+}
+
+/** Cold visual stage from penguin state + heat fraction. */
 export function coldStageFor(state: PenguinState, heat: number, maxHeat: number): ColdStage {
   switch (state) {
     case "downed":
@@ -44,12 +84,8 @@ export function coldStageFor(state: PenguinState, heat: number, maxHeat: number)
       return "frozen";
     case "disconnected":
       return "disconnected";
-    default: {
-      const frac = coldHeatFraction(heat, maxHeat);
-      if (frac > COLD_CALM_THRESHOLD) return "calm";
-      if (frac > COLD_SHIVER_THRESHOLD) return "shiver";
-      return "cold";
-    }
+    default:
+      return coldTierForFraction(coldHeatFraction(heat, maxHeat));
   }
 }
 
@@ -57,9 +93,20 @@ export function coldStageOf(penguin: Pick<Penguin, "state" | "heat" | "maxHeat">
   return coldStageFor(penguin.state, penguin.heat, penguin.maxHeat);
 }
 
-/** True when the cold stage plays shiver/cold animation + breath puffs. */
+/** True for any active cold tier below calm (chilly .. critical). */
 export function isColdStage(stage: ColdStage): boolean {
-  return stage === "shiver" || stage === "cold";
+  return (
+    stage === "chilly" ||
+    stage === "shiver" ||
+    stage === "cold" ||
+    stage === "freezing" ||
+    stage === "critical"
+  );
+}
+
+/** True when the penguin shivers visibly and shows frost / breath (shiver .. critical). */
+export function isShiveringStage(stage: ColdStage): boolean {
+  return stage === "shiver" || stage === "cold" || stage === "freezing" || stage === "critical";
 }
 
 function mod(n: number, m: number): number {
@@ -68,7 +115,9 @@ function mod(n: number, m: number): number {
 
 /**
  * Penguin base frame key for a cold stage, movement flag and animation clock (seconds).
- * Stepped frames: walk ~9.5 fps, idle ~2 fps, shiver ~10 fps, cold ~13 fps.
+ * calm / chilly keep normal idle+walk frames; shiver / cold use the shiver pair;
+ * freezing / critical use the strong-cold pair. Stepped 2 fps idle, 9.5 fps walk,
+ * 10 fps shiver, 13 fps cold.
  */
 export function pickPenguinFrameKey(stage: ColdStage, walking: boolean, clock: number): string {
   switch (stage) {
@@ -78,15 +127,155 @@ export function pickPenguinFrameKey(stage: ColdStage, walking: boolean, clock: n
     case "frozen":
       return "penguin_frozen";
     case "shiver":
-      return `penguin_shiver_${mod(Math.floor(clock * 10), 2)}`;
     case "cold":
+      return `penguin_shiver_${mod(Math.floor(clock * 10), 2)}`;
+    case "freezing":
+    case "critical":
       return `penguin_cold_${mod(Math.floor(clock * 13), 2)}`;
     case "calm":
+    case "chilly":
     default:
       return walking
         ? `penguin_walk_${mod(Math.floor(clock * 9.5), 4)}`
         : `penguin_idle_${mod(Math.floor(clock * 2), 2)}`;
   }
+}
+
+export interface ColdVisual {
+  /** Active tier for this heat fraction. */
+  stage: ColdTier;
+  /** Overall coldness 0..1 (smoothstep, 0 at ≥ 0.80 → 1 at 0). */
+  coldness: number;
+  /** Continuous body tint: white (warm) → deep cool blue (critical). */
+  tint: number;
+  /** Frost overlay alpha: 0 at ≥ 0.65 → ~0.95 near 0. */
+  frostAlpha: number;
+  /** Seconds between breath puffs; 0 = none (calm). */
+  breathInterval: number;
+  /** Peak horizontal shiver amplitude in px (0 in calm/chilly, ≤ 0.68). */
+  shiverAmp: number;
+  /** Primary horizontal shiver angular speed (rad/s). */
+  shiverSpeed: number;
+  /** Vertical shiver angular speed (rad/s); vertical amplitude is 0.35 × horizontal. */
+  shiverSpeedY: number;
+  /** Foot ice-crystal growth 0..1 (0 through cold, 0→1 across freezing, 1 in critical). */
+  crystals: number;
+  /** Pale-cyan halo opacity around the feet (critical tier only, ≤ 0.7). */
+  haloAlpha: number;
+}
+
+function smoothstep(t: number): number {
+  const x = clamp(t, 0, 1);
+  return x * x * (3 - 2 * x);
+}
+
+function mixRgb(a: number, b: number, t: number): number {
+  const k = clamp(t, 0, 1);
+  const ar = (a >> 16) & 0xff;
+  const ag = (a >> 8) & 0xff;
+  const ab = a & 0xff;
+  const br = (b >> 16) & 0xff;
+  const bg = (b >> 8) & 0xff;
+  const bb = b & 0xff;
+  const r = Math.round(ar + (br - ar) * k);
+  const g = Math.round(ag + (bg - ag) * k);
+  const bl = Math.round(ab + (bb - ab) * k);
+  return (r << 16) | (g << 8) | bl;
+}
+
+/** Piecewise-linear breath cadence (seconds) anchored across the cold tiers. */
+const BREATH_ANCHORS: readonly (readonly [number, number])[] = [
+  [0.8, 2.9],
+  [0.72, 2.6],
+  [0.65, 2.0],
+  [0.575, 1.7],
+  [0.45, 1.5],
+  [0.375, 1.25],
+  [0.3, 1.08],
+  [0.24, 0.95],
+  [0.18, 0.84],
+  [0.0, 0.68],
+];
+
+function breathIntervalFor(frac: number): number {
+  if (frac > COLD_CALM_THRESHOLD) return 0;
+  for (let i = 0; i < BREATH_ANCHORS.length - 1; i++) {
+    const hi = BREATH_ANCHORS[i];
+    const lo = BREATH_ANCHORS[i + 1];
+    if (!hi || !lo) continue;
+    if (frac <= hi[0] && frac >= lo[0]) {
+      const span = hi[0] - lo[0];
+      const u = span > 1e-9 ? (hi[0] - frac) / span : 0;
+      return lerp(hi[1], lo[1], u);
+    }
+  }
+  return 0.68;
+}
+
+/**
+ * Continuous cold visuals for a heat fraction (0..1): every scalar interpolates smoothly
+ * with heat so crossing a tier boundary never pops tint, frost, breath cadence, shiver
+ * amplitude or foot crystals. Downed/frozen are separate states handled by the caller.
+ */
+export function coldVisualFor(heatFraction: number): ColdVisual {
+  const frac = clamp(heatFraction, 0, 1);
+  const stage = coldTierForFraction(frac);
+
+  // Overall coldness: 0 from 0.80 up, easing to 1 at 0.
+  const coldness = smoothstep(clamp((COLD_CALM_THRESHOLD - frac) / COLD_CALM_THRESHOLD, 0, 1));
+
+  // Body tint: white until 0.80, reaching the deep blue around critical entry (~0.18).
+  const tintMix = smoothstep(clamp((COLD_CALM_THRESHOLD - frac) / 0.62, 0, 1));
+  const tint = mixRgb(0xffffff, COLD_TINT_DEEP, tintMix);
+
+  // Frost overlay: 0 at ≥ 0.65, linear to ~0.95 near 0.
+  const frostAlpha = COLD_FROST_ALPHA_MAX * clamp((COLD_CHILLY_THRESHOLD - frac) / 0.55, 0, 1);
+
+  // Breath cadence: none while calm, then a smooth 2.9 s → 0.68 s ramp.
+  const breathInterval = breathIntervalFor(frac);
+
+  // Shiver: 0 in calm/chilly, smooth ramp with finite onset slope below 0.65 up to 0.68 px
+  // (≈0.15 px at the top of the shiver tier, ≈0.45 px at the cold/freezing edge, 0.68 max).
+  let shiverAmp = 0;
+  let shiverSpeed = COLD_SHIVER_SPEED_MIN;
+  if (frac < COLD_CHILLY_THRESHOLD) {
+    const t = clamp((COLD_CHILLY_THRESHOLD - frac) / COLD_CHILLY_THRESHOLD, 0, 1);
+    shiverAmp = COLD_SHIVER_AMP_MAX * (1 - Math.pow(1 - t, 2.05));
+    shiverSpeed = lerp(COLD_SHIVER_SPEED_MIN, COLD_SHIVER_SPEED_MAX, Math.pow(t, 0.8));
+  }
+  const shiverSpeedY = shiverSpeed * 0.72;
+
+  // Foot crystals: none through cold, growing 0→1 across freezing, full at critical.
+  let crystals = 0;
+  if (frac <= COLD_FREEZING_THRESHOLD) {
+    crystals = 1;
+  } else if (frac < COLD_COLD_THRESHOLD) {
+    crystals = clamp(
+      (COLD_COLD_THRESHOLD - frac) / (COLD_COLD_THRESHOLD - COLD_FREEZING_THRESHOLD),
+      0,
+      1,
+    );
+  }
+
+  // Halo: critical tier only (frac ≤ 0.18), fading in smoothly toward 0.
+  const haloAlpha =
+    frac > COLD_FREEZING_THRESHOLD
+      ? 0
+      : COLD_HALO_ALPHA_MAX *
+        smoothstep(clamp((COLD_FREEZING_THRESHOLD - frac) / COLD_FREEZING_THRESHOLD, 0, 1));
+
+  return {
+    stage,
+    coldness,
+    tint,
+    frostAlpha,
+    breathInterval,
+    shiverAmp,
+    shiverSpeed,
+    shiverSpeedY,
+    crystals,
+    haloAlpha,
+  };
 }
 
 /**

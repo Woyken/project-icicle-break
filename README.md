@@ -57,8 +57,9 @@ and frostbite mechanics are playable on one machine before M3's controller/split
   resets when the majority breaks), results screen, lobby return.
 - **Heat is the only health:** exact drain formula (leg step × ramp × distance factor ×
   optional Blizzard Roar), fires +8/s and shelters +5/s, cold shown only on the penguin model
-  (calm → shiver + breath → strong shiver + frost crust → downed / ice block). No cold bars,
-  no inventory HUD and no screen-edge frost.
+  through six gradual tiers (calm → chilly → shiver → cold → freezing → critical, with tint,
+  frost crust, breath puffs, shiver and foot ice building smoothly) → downed / ice block. No
+  cold bars, no inventory HUD and no screen-edge frost.
 - **18 items, 4 weapons, 3 sets:** every item from the catalog; Hot Skillet, Frostbite Gauntlet,
   Frozen Fish (boomerang) and Slush Slinger; Toasty, Deep Freeze and Blizzard Volley. Gear is
   visible only as overlays on the penguin.

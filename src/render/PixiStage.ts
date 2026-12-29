@@ -63,7 +63,9 @@ import {
 import { TextureStore } from "./stageTextures";
 import {
   collapseProgress,
+  coldHeatFraction,
   coldStageOf,
+  coldVisualFor,
   pickPenguinFrameKey,
   sceneStormFactor,
   weatherParams,
@@ -230,8 +232,12 @@ const AURORA_CONFIGS: readonly AuroraCfg[] = [
 
 interface PenguinView {
   root: Container;
+  /** Pale-cyan frost halo on the snow around critical penguins (critical tier only). */
+  halo: Sprite;
   shadow: Sprite;
   ring: Sprite;
+  /** Small ice-crystal cluster growing at the feet (freezing → critical). */
+  crystals: Container;
   rig: Container;
   body: Sprite;
   gear: Sprite[];
@@ -1398,9 +1404,9 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     if (mode === "collapse" && sc.iglooRoot) {
       const k = collapseProgress(state.collapseTimer, COLLAPSE_TIME);
       const amt = k * k;
-      sc.iglooRoot.rotation = Math.sin(animTime * 46) * 0.05 * amt;
-      sc.iglooRoot.position.x = sc.iglooBaseX + Math.sin(animTime * 63) * 4.5 * amt;
-      sc.iglooRoot.position.y = sc.iglooBaseY + Math.abs(Math.sin(animTime * 38)) * 2.5 * amt;
+      sc.iglooRoot.rotation = Math.sin(animTime * 46) * 0.02 * amt;
+      sc.iglooRoot.position.x = sc.iglooBaseX + Math.sin(animTime * 63) * 2.0 * amt;
+      sc.iglooRoot.position.y = sc.iglooBaseY + Math.abs(Math.sin(animTime * 38)) * 1.2 * amt;
     }
 
     // Fire embers + occasional smoke.
@@ -1573,6 +1579,15 @@ export function createPixiStage(host: HTMLElement): PixiStage {
   function createPenguinView(sc: SceneObjects, p: Penguin): PenguinView {
     const accent = COLORS[p.colorIndex] ?? COLORS[0];
     const root = new Container();
+    // Frost halo on the snow around the penguin (only shown near critical cold).
+    const halo = new Sprite(store.ring);
+    halo.anchor.set(0.5, 0.5);
+    halo.position.set(0, 2);
+    halo.tint = 0x9fe8ff;
+    halo.blendMode = "add";
+    halo.scale.set(0.72, 0.62);
+    halo.alpha = 0;
+    halo.visible = false;
     const shadow = new Sprite(store.shadow);
     shadow.anchor.set(0.5, 0.5);
     shadow.position.set(0, 1);
@@ -1584,6 +1599,34 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     ring.tint = accent;
     ring.alpha = 0.55;
     ring.scale.set(0.88);
+
+    // Ice crystals at the feet, drawn once and scaled/alpha'd continuously by cold tier.
+    const crystals = new Container();
+    {
+      const cg = new Graphics();
+      const shards: readonly (readonly [number, number, number, number, number])[] = [
+        // x, y, width, height, lean
+        [-29, 2, 9, 25, -4],
+        [-21, 7, 6, 15, 2],
+        [23, 3, 9, 27, 3],
+        [31, 8, 6, 15, -2],
+        [-11, 10, 6, 11, -1],
+        [7, 11, 6, 12, 1],
+        [-17, 12, 5, 9, -1],
+        [16, 12, 5, 9, 1],
+      ];
+      for (const [x, y, w, h, lean] of shards) {
+        cg.ellipse(x, y + 1, w * 2.0, 3.4).fill({ color: 0xcfe6ff, alpha: 0.34 });
+        cg.poly([x - w / 2, y, x + lean, y - h, x + w / 2, y])
+          .fill({ color: 0xaeeeff, alpha: 0.97 })
+          .stroke({ width: 1.6, color: 0x153470, alpha: 0.9 });
+        cg.moveTo(x + lean * 0.3, y - h * 0.2)
+          .lineTo(x + lean * 0.85, y - h * 0.82)
+          .stroke({ width: 1.7, color: 0xffffff, alpha: 0.92 });
+      }
+      crystals.addChild(cg);
+    }
+    crystals.visible = false;
 
     const rig = new Container();
     const body = new Sprite(tex("penguin_idle_0"));
@@ -1627,13 +1670,15 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     });
     label.position.set(0, -84);
 
-    root.addChild(shadow, ring, rig, marker, thaw, label);
+    root.addChild(halo, shadow, ring, crystals, rig, marker, thaw, label);
     sc.propsLayer.addChild(root);
 
     return {
       root,
+      halo,
       shadow,
       ring,
+      crystals,
       rig,
       body,
       gear,
@@ -1725,36 +1770,39 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       else if (faceScreenX > 0.18) view.flip = 1;
 
       const clock = animTime + p.id * 0.731;
-      const walking = view.moving > 0 && stage === "calm";
+      const activeCold = stage !== "downed" && stage !== "frozen" && stage !== "disconnected";
+      const walking = view.moving > 0 && (stage === "calm" || stage === "chilly");
       const frameKey = pickPenguinFrameKey(stage, walking, clock);
       if (frameKey !== view.frameKey) {
         applyKey(view.body, frameKey);
         view.frameKey = frameKey;
       }
 
-      // Body tint + frost overlay + cold jitter.
-      let tint = 0xffffff;
+      // Continuous cold visuals (interpolated from the heat fraction — no pops at tier edges).
+      const coldFrac = coldHeatFraction(p.heat, p.maxHeat);
+      const coldVis = coldVisualFor(coldFrac);
+
+      // Body tint + gentle shiver. Max horizontal amplitude 0.68 px (0.24 px vertical),
+      // single low-frequency sine per axis; calm/chilly do not shiver at all.
+      let tint = activeCold ? coldVis.tint : 0xffffff;
       let rootAlpha = 1;
       let bodyX = 0;
       let bodyY = 0;
       let bodyRot = 0;
-      if (stage === "cold") {
-        tint = 0xc8e2ff;
-        bodyX = Math.sin(animTime * 62 + p.id * 1.9) * 2.4 + Math.sin(animTime * 97 + p.id) * 0.8;
-        bodyY = Math.sin(animTime * 77 + p.id) * 0.8;
-      } else if (stage === "shiver") {
-        bodyX = Math.sin(animTime * 58 + p.id * 1.9) * 0.9;
-        bodyY = Math.sin(animTime * 71 + p.id) * 0.5;
-      } else if (stage === "disconnected") {
+      if (activeCold && coldVis.shiverAmp > 0) {
+        bodyX = Math.sin(animTime * coldVis.shiverSpeed + p.id * 1.9) * coldVis.shiverAmp;
+        bodyY = Math.sin(animTime * coldVis.shiverSpeedY + p.id * 1.3) * coldVis.shiverAmp * 0.35;
+      }
+      if (stage === "disconnected") {
         rootAlpha = 0.72;
         tint = 0x9aa6c8;
       }
       view.body.tint = tint;
 
-      view.frost.visible = stage === "cold";
-      if (stage === "cold") {
-        view.frost.alpha = 0.72 + 0.18 * Math.sin(animTime * 5 + p.id);
-      }
+      // Frost overlay fades in continuously from chilly → critical.
+      const frostAlpha = activeCold ? coldVis.frostAlpha : 0;
+      view.frost.visible = frostAlpha > 0.01;
+      view.frost.alpha = frostAlpha * rootAlpha;
 
       // Attack lunge.
       const canAct = stage !== "downed" && stage !== "frozen" && stage !== "disconnected";
@@ -1832,45 +1880,68 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       view.label.scale.set(labelScale);
       view.label.alpha = rootAlpha * (isLocal ? 1 : 0.88);
 
-      // Root alpha applies to shadow/ring too — set it on children instead.
+      // Root alpha applies to shadow/ring/rig/marker/thaw — set it on children instead.
+      // Halo, crystals and label carry their own alpha and are handled separately.
       for (const child of view.root.children) {
-        if (child === view.label) continue;
+        if (child === view.label || child === view.halo || child === view.crystals) continue;
         child.alpha = rootAlpha;
       }
-      view.frost.alpha = view.frost.visible
-        ? (0.72 + 0.18 * Math.sin(animTime * 5 + p.id)) * rootAlpha
-        : 0;
       view.ring.alpha = (isLocal ? 0.82 : 0.4) * rootAlpha;
       view.shadow.alpha = 0.85 * rootAlpha;
 
-      // Breath puffs for cold stages.
-      if ((stage === "shiver" || stage === "cold") && dt > 0) {
+      // Foot ice crystals: hidden through cold, grow 0→1 across freezing, full at critical.
+      const crystalAmt = activeCold ? coldVis.crystals : 0;
+      view.crystals.visible = crystalAmt > 0.01;
+      if (view.crystals.visible) {
+        view.crystals.alpha = clamp(crystalAmt * 1.15, 0, 1) * rootAlpha;
+        view.crystals.scale.set(
+          0.55 + 0.45 * crystalAmt,
+          crystalAmt * (1 + 0.025 * Math.sin(animTime * 3.4 + p.id)),
+        );
+      }
+
+      // Pale-cyan frost halo on the snow around the penguin — critical tier only.
+      const haloAlpha = activeCold ? coldVis.haloAlpha : 0;
+      view.halo.visible = haloAlpha > 0.01;
+      if (view.halo.visible) {
+        const pulse = 0.72 + 0.28 * Math.sin(animTime * 3.1 + p.id * 1.7);
+        view.halo.alpha = haloAlpha * pulse * rootAlpha;
+        const hs = 0.68 + 0.05 * Math.sin(animTime * 3.1 + p.id * 1.7);
+        view.halo.scale.set(hs, hs * 0.86);
+      }
+
+      // Breath puffs: cadence from the continuous cold model (none while calm);
+      // puffs start tiny in chilly and grow/strengthen toward critical.
+      if (activeCold && coldVis.breathInterval > 0 && dt > 0) {
         view.breathTimer -= dt;
         if (view.breathTimer <= 0) {
-          view.breathTimer = stage === "cold" ? 0.6 + (p.id % 3) * 0.07 : 1.15 + (p.id % 3) * 0.11;
+          const jitter = 0.92 + ((p.id % 3) * 0.06 + 0.04);
+          view.breathTimer = coldVis.breathInterval * jitter;
+          const c = coldVis.coldness;
           const dirX = faceScreenX;
           const dirY = (p.facingX + p.facingY) * 0.5;
           const len = Math.hypot(dirX, dirY) || 1;
-          const bx = px + (dirX / len) * 24;
-          const by = py - 56 + (dirY / len) * 10;
+          const bx = px + (dirX / len) * 22;
+          const by = py - 54 + (dirY / len) * 9;
+          const tiny = stage === "chilly" || stage === "shiver";
           sc.particles.emit({
             x: bx,
             y: by,
-            count: 2,
-            colors: stage === "cold" ? [0xdcf1ff, 0xffffff] : [0xe6f0ff],
+            count: c > 0.55 ? 2 : 1,
+            colors: c > 0.5 ? [0xdcf1ff, 0xffffff] : [0xe6f0ff],
             speedMin: 6,
-            speedMax: 16,
+            speedMax: 14 + 6 * c,
             angle: -Math.PI / 2 + (view.flip > 0 ? 0.25 : -0.25),
-            spread: 0.45,
-            lifeMin: 0.55,
-            lifeMax: 0.95,
-            sizeMin: 0.3,
-            sizeMax: 0.55,
+            spread: 0.4,
+            lifeMin: 0.5,
+            lifeMax: 0.85 + 0.2 * c,
+            sizeMin: 0.18 + 0.14 * c,
+            sizeMax: 0.3 + 0.3 * c,
             gravity: -10,
             drag: 1.2,
             texture: "dot",
-            alpha: stage === "cold" ? 0.6 : 0.45,
-            grow: 1.7,
+            alpha: (tiny ? 0.3 : 0.42) + 0.28 * c,
+            grow: 1.6,
           });
         }
       }
@@ -2130,9 +2201,9 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     let scaleX = view.flip;
     let scaleY = 1;
     if (b.state === "roar" || b.state === "intro") {
-      const amp = b.state === "roar" ? 3.4 : 1.6;
-      shakeX = Math.sin(animTime * 57.3) * amp;
-      shakeY = Math.sin(animTime * 43.1 + 1.3) * amp * 0.6;
+      const amp = b.state === "roar" ? 1.7 : 0.9;
+      shakeX = Math.sin(animTime * 36.3) * amp;
+      shakeY = Math.sin(animTime * 27.1 + 1.3) * amp * 0.6;
     } else if (b.state === "slamTelegraph") {
       const k = clamp(1 - b.stateTimer / BOSS_SLAM_TELEGRAPH, 0, 1);
       offsetY = -6 * Math.sin(k * Math.PI);
@@ -3442,7 +3513,7 @@ export function createPixiStage(host: HTMLElement): PixiStage {
         flash = Math.max(flash, 0.5);
         flashColor = 0xcfe8ff;
         surge = Math.max(surge, 1.6);
-        shake = Math.max(shake, 0.55);
+        shake = Math.max(shake, 0.3);
         emitRing(sc, x, y, 20, {
           color: 0xbfefff,
           r0: 30,
@@ -3479,7 +3550,7 @@ export function createPixiStage(host: HTMLElement): PixiStage {
         const chargeAngle = b ? Math.atan2(b.actionDirY, b.actionDirX) : ang;
         const cdir = castDir(chargeAngle);
         const cangle = Math.atan2(cdir.y, cdir.x);
-        shake = Math.max(shake, 0.28);
+        shake = Math.max(shake, 0.14);
         sc.particles.emit({
           x: screen.x,
           y: screen.y - 40,
@@ -3502,7 +3573,7 @@ export function createPixiStage(host: HTMLElement): PixiStage {
         break;
       }
       case "boss_slam": {
-        shake = Math.max(shake, 0.6);
+        shake = Math.max(shake, 0.3);
         flash = Math.max(flash, 0.2);
         flashColor = 0xffd9b0;
         emitRing(sc, x, y, 8, {
@@ -3570,7 +3641,7 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       case "boss_die": {
         flash = Math.max(flash, 0.75);
         flashColor = 0xfff1cf;
-        shake = Math.max(shake, 0.65);
+        shake = Math.max(shake, 0.36);
         emitRing(sc, x, y, 30, {
           color: GOLD,
           r0: 20,
@@ -3886,7 +3957,7 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       case "collapse": {
         flash = Math.max(flash, 0.22);
         flashColor = 0xd8ecff;
-        shake = Math.max(shake, 1.0);
+        shake = Math.max(shake, 0.55);
         emitRing(sc, x, y, 14, {
           color: SNOW_WHITE,
           r0: 20,
@@ -4098,19 +4169,22 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     const wparams = weatherParams(stormEff, state.phase, reducedMotion, windDir);
 
     // Decaying screen effects + collapse rumble.
-    shake = Math.max(0, shake - dt * 2.3);
+    // Screen shake is deliberately gentle: max world offset 4 px X / 2.5 px Y at shake = 1,
+    // low frequencies (~50 / ~37.5 rad/s) and a quicker decay. Collapse drama comes from
+    // wind, ice debris and the igloo breaking apart, not camera violence.
+    shake = Math.max(0, shake - dt * 3.0);
     flash = Math.max(0, flash - dt * 2.6);
     surge = Math.max(0, surge - dt / 1.5);
     if (mode === "collapse") {
       const progress = collapseProgress(state.collapseTimer, COLLAPSE_TIME);
-      shake = Math.max(shake, 0.16 + 0.42 * progress);
+      shake = Math.max(shake, 0.08 + 0.22 * progress);
       collapseAmbient(sc, state, dt, progress);
     }
 
     // World transform + gentle screen shake.
     const shakePower = shake * shake;
-    const shx = Math.sin(animTime * 93.1) * 12 * shakePower;
-    const shy = Math.cos(animTime * 71.7) * 9 * shakePower;
+    const shx = Math.sin(animTime * 50) * 4 * shakePower;
+    const shy = Math.cos(animTime * 37.5) * 2.5 * shakePower;
     sc.world.scale.set(cam.zoom);
     sc.world.position.set(paneW / 2 - cam.x * cam.zoom + shx, paneH / 2 - cam.y * cam.zoom + shy);
 

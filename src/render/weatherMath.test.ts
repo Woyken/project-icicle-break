@@ -2,14 +2,22 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   MAX_SNOWFLAKES,
   MAX_STREAKS,
+  COLD_FROST_ALPHA_MAX,
+  COLD_HALO_ALPHA_MAX,
+  COLD_SHIVER_AMP_MAX,
+  COLD_TINT_DEEP,
   coldHeatFraction,
   coldStageFor,
+  coldTierForFraction,
+  coldVisualFor,
   collapseProgress,
   distanceFactor,
   fieldStormFactor,
   FALLBACK_WIND_DIR,
   WIND_CALM_SPEED,
   WIND_STORM_SPEED,
+  isColdStage,
+  isShiveringStage,
   pickPenguinFrameKey,
   sceneStormFactor,
   weatherParams,
@@ -18,25 +26,71 @@ import {
 } from "./weatherMath";
 import { groundToScreen } from "./iso";
 
-describe("cold stages", () => {
-  it("maps heat fraction thresholds exactly as spec §5.1", () => {
+const rgb = (color: number): [number, number, number] => [
+  (color >> 16) & 0xff,
+  (color >> 8) & 0xff,
+  color & 0xff,
+];
+
+describe("cold stages (six gradual tiers)", () => {
+  it("maps heat fraction boundaries: calm > .80 ≥ chilly > .65 ≥ shiver > .45 ≥ cold > .30 ≥ freezing > .18 ≥ critical", () => {
+    expect(coldTierForFraction(1.0)).toBe("calm");
+    expect(coldTierForFraction(0.801)).toBe("calm");
+    expect(coldTierForFraction(0.8)).toBe("chilly");
+    expect(coldTierForFraction(0.72)).toBe("chilly");
+    expect(coldTierForFraction(0.651)).toBe("chilly");
+    expect(coldTierForFraction(0.65)).toBe("shiver");
+    expect(coldTierForFraction(0.55)).toBe("shiver");
+    expect(coldTierForFraction(0.451)).toBe("shiver");
+    expect(coldTierForFraction(0.45)).toBe("cold");
+    expect(coldTierForFraction(0.38)).toBe("cold");
+    expect(coldTierForFraction(0.301)).toBe("cold");
+    expect(coldTierForFraction(0.3)).toBe("freezing");
+    expect(coldTierForFraction(0.24)).toBe("freezing");
+    expect(coldTierForFraction(0.181)).toBe("freezing");
+    expect(coldTierForFraction(0.18)).toBe("critical");
+    expect(coldTierForFraction(0.06)).toBe("critical");
+    expect(coldTierForFraction(0)).toBe("critical");
+  });
+
+  it("coldStageFor uses the six tiers with heat / maxHeat (including frostbite maxHeat 75)", () => {
     expect(coldStageFor("normal", 100, 100)).toBe("calm");
-    expect(coldStageFor("normal", 61, 100)).toBe("calm");
-    expect(coldStageFor("normal", 60, 100)).toBe("shiver");
-    expect(coldStageFor("normal", 31, 100)).toBe("shiver");
-    expect(coldStageFor("normal", 30, 100)).toBe("cold");
-    expect(coldStageFor("normal", 0, 100)).toBe("cold");
-    // frostbite maxHeat 75 uses the same fraction
-    expect(coldStageFor("normal", 50, 75)).toBe("calm");
-    expect(coldStageFor("normal", 40, 75)).toBe("shiver");
-    expect(coldStageFor("normal", 20, 75)).toBe("cold");
+    expect(coldStageFor("normal", 81, 100)).toBe("calm");
+    expect(coldStageFor("normal", 80, 100)).toBe("chilly");
+    expect(coldStageFor("normal", 66, 100)).toBe("chilly");
+    expect(coldStageFor("normal", 65, 100)).toBe("shiver");
+    expect(coldStageFor("normal", 46, 100)).toBe("shiver");
+    expect(coldStageFor("normal", 45, 100)).toBe("cold");
+    expect(coldStageFor("normal", 31, 100)).toBe("cold");
+    expect(coldStageFor("normal", 30, 100)).toBe("freezing");
+    expect(coldStageFor("normal", 19, 100)).toBe("freezing");
+    expect(coldStageFor("normal", 18, 100)).toBe("critical");
+    expect(coldStageFor("normal", 0, 100)).toBe("critical");
+    // frostbite maxHeat 75 uses the same fractions: 0.72*75 = 54 → chilly, 0.58*75 = 43.5 → shiver
+    expect(coldStageFor("normal", 54, 75)).toBe("chilly");
+    expect(coldStageFor("normal", 43.5, 75)).toBe("shiver");
+    expect(coldStageFor("normal", 10, 75)).toBe("critical");
   });
 
   it("downed / frozen / disconnected override heat", () => {
     expect(coldStageFor("downed", 100, 100)).toBe("downed");
     expect(coldStageFor("frozenSolid", 100, 100)).toBe("frozen");
     expect(coldStageFor("disconnected", 100, 100)).toBe("disconnected");
-    expect(coldStageFor("carrying", 10, 100)).toBe("cold");
+    expect(coldStageFor("carrying", 10, 100)).toBe("critical");
+    expect(coldStageFor("carrying", 72, 100)).toBe("chilly");
+  });
+
+  it("isColdStage / isShiveringStage cover the right tiers", () => {
+    expect(isColdStage("calm")).toBe(false);
+    for (const s of ["chilly", "shiver", "cold", "freezing", "critical"] as const) {
+      expect(isColdStage(s)).toBe(true);
+    }
+    expect(isColdStage("downed")).toBe(false);
+    expect(isColdStage("frozen")).toBe(false);
+    expect(isShiveringStage("chilly")).toBe(false);
+    for (const s of ["shiver", "cold", "freezing", "critical"] as const) {
+      expect(isShiveringStage(s)).toBe(true);
+    }
   });
 
   it("clamps heat fractions", () => {
@@ -45,7 +99,7 @@ describe("cold stages", () => {
     expect(coldHeatFraction(50, 0)).toBe(0);
   });
 
-  it("picks frame keys per stage and stepping rate", () => {
+  it("picks frame keys: calm/chilly idle+walk, shiver/cold shiver, freezing/critical cold", () => {
     expect(pickPenguinFrameKey("calm", false, 0.0)).toBe("penguin_idle_0");
     expect(pickPenguinFrameKey("calm", false, 0.51)).toBe("penguin_idle_1");
     expect(pickPenguinFrameKey("calm", true, 0.0)).toBe("penguin_walk_0");
@@ -53,13 +107,215 @@ describe("cold stages", () => {
     expect(pickPenguinFrameKey("calm", true, 0.22)).toBe("penguin_walk_2");
     expect(pickPenguinFrameKey("calm", true, 0.33)).toBe("penguin_walk_3");
     expect(pickPenguinFrameKey("calm", true, 0.43)).toBe("penguin_walk_0");
+    expect(pickPenguinFrameKey("chilly", false, 0.0)).toBe("penguin_idle_0");
+    expect(pickPenguinFrameKey("chilly", false, 0.51)).toBe("penguin_idle_1");
+    expect(pickPenguinFrameKey("chilly", true, 0.0)).toBe("penguin_walk_0");
+    expect(pickPenguinFrameKey("chilly", true, 0.22)).toBe("penguin_walk_2");
     expect(pickPenguinFrameKey("shiver", true, 0.0)).toBe("penguin_shiver_0");
     expect(pickPenguinFrameKey("shiver", false, 0.11)).toBe("penguin_shiver_1");
-    expect(pickPenguinFrameKey("cold", false, 0.0)).toBe("penguin_cold_0");
-    expect(pickPenguinFrameKey("cold", true, 0.08)).toBe("penguin_cold_1");
+    expect(pickPenguinFrameKey("cold", false, 0.11)).toBe("penguin_shiver_1");
+    expect(pickPenguinFrameKey("freezing", false, 0.0)).toBe("penguin_cold_0");
+    expect(pickPenguinFrameKey("freezing", true, 0.08)).toBe("penguin_cold_1");
+    expect(pickPenguinFrameKey("critical", true, 0.08)).toBe("penguin_cold_1");
     expect(pickPenguinFrameKey("downed", true, 1)).toBe("penguin_downed");
     expect(pickPenguinFrameKey("frozen", true, 1)).toBe("penguin_frozen");
     expect(pickPenguinFrameKey("disconnected", true, 1)).toBe("penguin_downed");
+  });
+});
+
+describe("coldVisualFor (continuous cold scalars)", () => {
+  it("calm is completely neutral", () => {
+    for (const f of [1.0, 0.9, 0.85, 0.801]) {
+      const v = coldVisualFor(f);
+      expect(v.stage).toBe("calm");
+      expect(v.coldness).toBe(0);
+      expect(v.tint).toBe(0xffffff);
+      expect(v.frostAlpha).toBe(0);
+      expect(v.breathInterval).toBe(0);
+      expect(v.shiverAmp).toBe(0);
+      expect(v.crystals).toBe(0);
+      expect(v.haloAlpha).toBe(0);
+    }
+  });
+
+  it("chilly: barely-blue tint, no frost, no shiver, tiny occasional breath (2.4–2.8 s)", () => {
+    const v = coldVisualFor(0.72);
+    expect(v.stage).toBe("chilly");
+    expect(v.tint).not.toBe(0xffffff);
+    const [r, g, b] = rgb(v.tint);
+    expect(r).toBeGreaterThanOrEqual(235);
+    expect(g).toBeGreaterThanOrEqual(240);
+    expect(b).toBe(255);
+    expect(v.frostAlpha).toBe(0);
+    expect(v.shiverAmp).toBe(0);
+    expect(v.crystals).toBe(0);
+    expect(v.haloAlpha).toBe(0);
+    expect(v.breathInterval).toBeGreaterThanOrEqual(2.4);
+    expect(v.breathInterval).toBeLessThanOrEqual(2.8);
+    expect(v.breathInterval).toBeLessThanOrEqual(coldVisualFor(0.79).breathInterval);
+  });
+
+  it("breath cadence steps down smoothly per tier: shiver ~1.7, cold ~1.25, freezing ~0.95, critical ~0.7", () => {
+    expect(coldVisualFor(0.55).breathInterval).toBeCloseTo(1.7, 1);
+    expect(coldVisualFor(0.38).breathInterval).toBeCloseTo(1.25, 1);
+    expect(coldVisualFor(0.24).breathInterval).toBeCloseTo(0.95, 1);
+    expect(coldVisualFor(0.09).breathInterval).toBeGreaterThan(0.6);
+    expect(coldVisualFor(0.09).breathInterval).toBeLessThan(0.8);
+    // non-increasing as it gets colder
+    let prev = coldVisualFor(0.8).breathInterval;
+    for (let f = 0.8; f >= 0.02; f -= 0.02) {
+      const cur = coldVisualFor(f).breathInterval;
+      expect(cur).toBeLessThanOrEqual(prev + 1e-9);
+      expect(cur).toBeGreaterThan(0);
+      prev = cur;
+    }
+  });
+
+  it("frost alpha: 0 at ≥ .65 → ~0.95 near 0, tier bands match the brief", () => {
+    expect(coldVisualFor(0.65).frostAlpha).toBe(0);
+    expect(coldVisualFor(0.8).frostAlpha).toBe(0);
+    expect(coldVisualFor(0.58).frostAlpha).toBeGreaterThanOrEqual(0.1);
+    expect(coldVisualFor(0.58).frostAlpha).toBeLessThanOrEqual(0.35);
+    expect(coldVisualFor(0.38).frostAlpha).toBeGreaterThanOrEqual(0.35);
+    expect(coldVisualFor(0.38).frostAlpha).toBeLessThanOrEqual(0.58);
+    expect(coldVisualFor(0.25).frostAlpha).toBeGreaterThanOrEqual(0.6);
+    expect(coldVisualFor(0.25).frostAlpha).toBeLessThanOrEqual(0.85);
+    expect(coldVisualFor(0.08).frostAlpha).toBeGreaterThanOrEqual(0.85);
+    expect(coldVisualFor(0.08).frostAlpha).toBeLessThanOrEqual(COLD_FROST_ALPHA_MAX + 1e-9);
+    expect(coldVisualFor(0).frostAlpha).toBeCloseTo(COLD_FROST_ALPHA_MAX, 6);
+    // monotonic non-decreasing as it gets colder
+    let prev = 0;
+    for (let f = 0.8; f >= 0; f -= 0.02) {
+      const cur = coldVisualFor(f).frostAlpha;
+      expect(cur).toBeGreaterThanOrEqual(prev - 1e-9);
+      prev = cur;
+    }
+  });
+
+  it("shiver amplitude is gentle and bounded: 0 above .65, ~0.15–0.68 px toward critical", () => {
+    expect(coldVisualFor(0.65).shiverAmp).toBe(0);
+    expect(coldVisualFor(0.72).shiverAmp).toBe(0);
+    const s58 = coldVisualFor(0.58).shiverAmp;
+    expect(s58).toBeGreaterThanOrEqual(0.1);
+    expect(s58).toBeLessThanOrEqual(0.25);
+    const s50 = coldVisualFor(0.5).shiverAmp;
+    expect(s50).toBeGreaterThanOrEqual(0.18);
+    expect(s50).toBeLessThanOrEqual(0.32);
+    const s38 = coldVisualFor(0.38).shiverAmp;
+    expect(s38).toBeGreaterThanOrEqual(0.3);
+    expect(s38).toBeLessThanOrEqual(0.48);
+    const s24 = coldVisualFor(0.24).shiverAmp;
+    expect(s24).toBeGreaterThanOrEqual(0.45);
+    expect(s24).toBeLessThanOrEqual(0.6);
+    const s08 = coldVisualFor(0.08).shiverAmp;
+    expect(s08).toBeGreaterThanOrEqual(0.55);
+    expect(s08).toBeLessThanOrEqual(COLD_SHIVER_AMP_MAX);
+    expect(COLD_SHIVER_AMP_MAX).toBeLessThanOrEqual(0.7);
+    // vertical component (0.35×) stays ≤ 0.3 px
+    expect(COLD_SHIVER_AMP_MAX * 0.35).toBeLessThanOrEqual(0.3);
+    // single low-frequency primary sine: 28–42 rad/s on both axes
+    for (const f of [0.6, 0.5, 0.38, 0.24, 0.08]) {
+      const v = coldVisualFor(f);
+      expect(v.shiverSpeed).toBeGreaterThanOrEqual(28);
+      expect(v.shiverSpeed).toBeLessThanOrEqual(42);
+      expect(v.shiverSpeedY).toBeGreaterThanOrEqual(28 * 0.7);
+      expect(v.shiverSpeedY).toBeLessThanOrEqual(42);
+    }
+    // monotonic ramp
+    let prev = 0;
+    for (let f = 0.65; f >= 0; f -= 0.01) {
+      const cur = coldVisualFor(f).shiverAmp;
+      expect(cur).toBeGreaterThanOrEqual(prev - 1e-9);
+      expect(cur).toBeLessThanOrEqual(COLD_SHIVER_AMP_MAX + 1e-9);
+      prev = cur;
+    }
+  });
+
+  it("body tint lerps white → deep cool blue, monotonic and continuous", () => {
+    expect(coldVisualFor(0.8).tint).toBe(0xffffff);
+    expect(coldVisualFor(0.25).tint).not.toBe(COLD_TINT_DEEP); // smooth approach, no hard snap
+    expect(coldVisualFor(0.12).tint).toBe(COLD_TINT_DEEP); // deep plateau through critical
+    const deep = rgb(coldVisualFor(0).tint);
+    const d0 = rgb(COLD_TINT_DEEP);
+    expect(deep[0]).toBeCloseTo(d0[0], 0);
+    expect(deep[1]).toBeCloseTo(d0[1], 0);
+    expect(deep[2]).toBe(d0[2]);
+    const chilly = rgb(coldVisualFor(0.72).tint);
+    const mid = rgb(coldVisualFor(0.45).tint);
+    const cold = rgb(coldVisualFor(0.24).tint);
+    // red drops (less warm) and blue stays maximal as it gets colder
+    expect(chilly[0]).toBeGreaterThan(mid[0]);
+    expect(mid[0]).toBeGreaterThan(cold[0]);
+    expect(cold[0]).toBeGreaterThan(deep[0] - 1);
+    expect(deep[2]).toBeGreaterThanOrEqual(250);
+  });
+
+  it("crystals grow only across freezing/critical; halo only in critical", () => {
+    expect(coldVisualFor(0.72).crystals).toBe(0);
+    expect(coldVisualFor(0.5).crystals).toBe(0);
+    expect(coldVisualFor(0.38).crystals).toBe(0);
+    expect(coldVisualFor(0.3).crystals).toBe(0);
+    const f25 = coldVisualFor(0.25).crystals;
+    expect(f25).toBeGreaterThan(0.2);
+    expect(f25).toBeLessThan(0.7);
+    expect(coldVisualFor(0.2).crystals).toBeGreaterThan(f25);
+    expect(coldVisualFor(0.18).crystals).toBe(1);
+    expect(coldVisualFor(0.05).crystals).toBe(1);
+
+    expect(coldVisualFor(0.3).haloAlpha).toBe(0);
+    expect(coldVisualFor(0.2).haloAlpha).toBe(0);
+    expect(coldVisualFor(0.18).haloAlpha).toBe(0);
+    expect(coldVisualFor(0.13).haloAlpha).toBeGreaterThan(0);
+    expect(coldVisualFor(0.06).haloAlpha).toBeGreaterThan(coldVisualFor(0.13).haloAlpha);
+    expect(coldVisualFor(0).haloAlpha).toBeLessThanOrEqual(COLD_HALO_ALPHA_MAX + 1e-9);
+    expect(coldVisualFor(0).haloAlpha).toBeGreaterThan(0.5);
+  });
+
+  it("is continuous across every tier boundary below chilly (no sudden pops over 0.002 steps)", () => {
+    // Breath onset (0 → 2.9 s) happens exactly at the calm/chilly boundary by design; every
+    // continuous scalar (tint, frost, shiver, crystals, halo) is smooth across all boundaries.
+    let prev = coldVisualFor(0.84);
+    let prevFrac = 0.84;
+    for (let f = 0.838; f >= 0; f -= 0.002) {
+      const cur = coldVisualFor(f);
+      const [pr, pg, pb] = rgb(prev.tint);
+      const [cr, cg, cb] = rgb(cur.tint);
+      expect(Math.abs(cr - pr)).toBeLessThanOrEqual(2);
+      expect(Math.abs(cg - pg)).toBeLessThanOrEqual(2);
+      expect(Math.abs(cb - pb)).toBeLessThanOrEqual(2);
+      expect(Math.abs(cur.frostAlpha - prev.frostAlpha)).toBeLessThanOrEqual(0.01);
+      expect(Math.abs(cur.shiverAmp - prev.shiverAmp)).toBeLessThanOrEqual(0.02);
+      expect(Math.abs(cur.crystals - prev.crystals)).toBeLessThanOrEqual(0.03);
+      expect(Math.abs(cur.haloAlpha - prev.haloAlpha)).toBeLessThanOrEqual(0.02);
+      expect(cur.coldness).toBeGreaterThanOrEqual(prev.coldness - 1e-9);
+      if (prevFrac <= 0.8 && f <= 0.8) {
+        expect(Math.abs(cur.breathInterval - prev.breathInterval)).toBeLessThanOrEqual(0.06);
+      }
+      prev = cur;
+      prevFrac = f;
+    }
+  });
+
+  it("has no sudden pops across the 0.65 / 0.45 / 0.30 / 0.18 tier boundaries", () => {
+    for (const boundary of [0.65, 0.45, 0.3, 0.18]) {
+      const warm = coldVisualFor(boundary + 0.004);
+      const cold = coldVisualFor(boundary - 0.004);
+      const [wr, wg, wb] = rgb(warm.tint);
+      const [cr, cg, cb] = rgb(cold.tint);
+      expect(Math.abs(cr - wr)).toBeLessThanOrEqual(3);
+      expect(Math.abs(cg - wg)).toBeLessThanOrEqual(3);
+      expect(Math.abs(cb - wb)).toBeLessThanOrEqual(3);
+      expect(Math.abs(cold.frostAlpha - warm.frostAlpha)).toBeLessThanOrEqual(0.02);
+      expect(Math.abs(cold.breathInterval - warm.breathInterval)).toBeLessThanOrEqual(0.06);
+      expect(Math.abs(cold.shiverAmp - warm.shiverAmp)).toBeLessThanOrEqual(0.03);
+      expect(Math.abs(cold.crystals - warm.crystals)).toBeLessThanOrEqual(0.07);
+      expect(Math.abs(cold.haloAlpha - warm.haloAlpha)).toBeLessThanOrEqual(0.06);
+    }
+  });
+
+  it("clamps out-of-range heat fractions", () => {
+    expect(coldVisualFor(2)).toEqual(coldVisualFor(1));
+    expect(coldVisualFor(-1)).toEqual(coldVisualFor(0));
   });
 });
 
