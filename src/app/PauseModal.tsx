@@ -1,17 +1,61 @@
 import { Show } from "solid-js";
-import { setScreen } from "../state/appState";
 import { touchMode } from "../state/inputMode";
+import { leaveRoomToLanding, netMode, quitRunToLobby } from "../state/netState";
 import { paused, session } from "../state/session";
 
-/** Pause / quit system modal. Stepping stops, rendering + music keep going. */
+/**
+ * Pause / quit system modal. Stepping stops, rendering + music keep going.
+ *  - local: "Quit to lobby" ends the local run.
+ *  - host (online room): "Quit to lobby" returns the whole room to the lobby.
+ *  - guest (online room): local overlay only; "Leave room" returns to landing
+ *    (the host's run keeps going without this device's penguins).
+ */
 export default function PauseModal() {
+  const role = () => netMode();
+  const isGuest = () => role() === "guest";
+  const isHost = () => role() === "host";
+
   const resume = () => {
     session.setPaused(false);
   };
 
   const quit = () => {
-    session.quit();
-    setScreen("lobby");
+    if (isGuest()) {
+      leaveRoomToLanding();
+      return;
+    }
+    quitRunToLobby();
+  };
+
+  const quitLabel = () => (isGuest() ? "Leave room" : "Quit to lobby");
+
+  const desktopHint = () => {
+    if (isGuest()) {
+      return (
+        <>
+          <kbd>Esc</kbd> or <kbd>P</kbd> resumes · leaving returns you to the title and the host's
+          run keeps going
+        </>
+      );
+    }
+    if (isHost()) {
+      return (
+        <>
+          <kbd>Esc</kbd> or <kbd>P</kbd> resumes · quitting to the lobby ends the run for everyone
+        </>
+      );
+    }
+    return (
+      <>
+        <kbd>Esc</kbd> or <kbd>P</kbd> resumes · quitting ends this run
+      </>
+    );
+  };
+
+  const touchHint = () => {
+    if (isGuest()) return "Tap Resume to continue · leaving keeps the host's run going";
+    if (isHost()) return "Tap Resume to continue · quitting to the lobby ends the run for everyone";
+    return "Tap Resume to continue · quitting ends this run";
   };
 
   return (
@@ -31,7 +75,11 @@ export default function PauseModal() {
           <h2 class="modal-title" id="pause-title">
             Paused
           </h2>
-          <p class="modal-sub">The blizzard waits. Stretch your flippers.</p>
+          <p class="modal-sub">
+            {isGuest()
+              ? "Paused just for you — the storm keeps blowing for the rest of the party."
+              : "The blizzard waits. Stretch your flippers."}
+          </p>
 
           <Show
             when={touchMode()}
@@ -93,19 +141,12 @@ export default function PauseModal() {
                 quit();
               }}
             >
-              Quit to lobby
+              {quitLabel()}
             </button>
           </div>
 
-          <Show
-            when={touchMode()}
-            fallback={
-              <p class="modal-hint">
-                <kbd>Esc</kbd> or <kbd>P</kbd> resumes · quitting ends this run
-              </p>
-            }
-          >
-            <p class="modal-hint">Tap Resume to continue · quitting ends this run</p>
+          <Show when={touchMode()} fallback={<p class="modal-hint">{desktopHint()}</p>}>
+            <p class="modal-hint">{touchHint()}</p>
           </Show>
         </div>
       </div>

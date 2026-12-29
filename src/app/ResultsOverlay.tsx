@@ -2,19 +2,46 @@ import { Show } from "solid-js";
 import { partyForRun, setScreen } from "../state/appState";
 import { playUiSfx } from "../state/audioBridge";
 import { formatRunTime } from "../state/format";
+import {
+  hostBackToLobby,
+  hostStartRun,
+  lobbyRequested,
+  netMode,
+  requestLobbyFromGuest,
+} from "../state/netState";
 import { result, session } from "../state/session";
 import Sprite from "./Sprite";
 
-/** Victory / wipe results overlay with stats, Back to lobby and Play again. */
+/**
+ * Victory / wipe results overlay with stats, Back to lobby and Play again.
+ * Local: Play again restarts locally. Host (online room): Play again starts a
+ * fresh run for the whole room; Back to lobby returns everyone to the lobby.
+ * Guest: Back to lobby asks the host to return to the lobby (no Play again).
+ */
 export default function ResultsOverlay() {
+  const mode = () => netMode();
+
   const backToLobby = () => {
     playUiSfx("ui_confirm");
+    if (mode() === "guest") {
+      if (!lobbyRequested()) requestLobbyFromGuest();
+      return;
+    }
+    if (mode() === "host") {
+      hostBackToLobby();
+      return;
+    }
     session.quit();
     setScreen("lobby");
   };
 
   const playAgain = () => {
+    if (mode() === "guest") return;
     playUiSfx("ui_confirm");
+    if (mode() === "host") {
+      void hostStartRun();
+      return;
+    }
     session.startRun(partyForRun());
   };
 
@@ -72,24 +99,27 @@ export default function ResultsOverlay() {
             </dl>
 
             <div class="results-actions">
+              <Show when={mode() !== "guest"}>
+                <button
+                  type="button"
+                  class="btn btn-primary"
+                  data-testid="play-again"
+                  onClick={(event) => {
+                    event.currentTarget.blur();
+                    playAgain();
+                  }}
+                >
+                  <span class="btn-glyph" aria-hidden="true">
+                    ↻
+                  </span>
+                  Play again
+                </button>
+              </Show>
               <button
                 type="button"
-                class="btn btn-primary"
-                data-testid="play-again"
-                onClick={(event) => {
-                  event.currentTarget.blur();
-                  playAgain();
-                }}
-              >
-                <span class="btn-glyph" aria-hidden="true">
-                  ↻
-                </span>
-                Play again
-              </button>
-              <button
-                type="button"
-                class="btn"
+                class={["btn", { "btn-primary": mode() === "guest" }]}
                 data-testid="back-to-lobby"
+                disabled={mode() === "guest" && lobbyRequested()}
                 onClick={(event) => {
                   event.currentTarget.blur();
                   backToLobby();
@@ -98,6 +128,17 @@ export default function ResultsOverlay() {
                 Back to lobby
               </button>
             </div>
+
+            <Show when={mode() === "guest" && lobbyRequested()}>
+              <p class="results-waiting" data-testid="lobby-waiting" role="status">
+                Returning to lobby…
+              </p>
+            </Show>
+            <Show when={mode() === "host"}>
+              <p class="results-net-note">
+                Play again starts a new online run for everyone in the room.
+              </p>
+            </Show>
           </div>
         </div>
       )}

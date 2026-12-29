@@ -7,7 +7,9 @@ import GameScreen from "./GameScreen";
 import Landing from "./Landing";
 import Lobby from "./Lobby";
 import MuteToggle from "./MuteToggle";
+import NetBanner from "./NetBanner";
 import RotateGuard from "./RotateGuard";
+import SystemModal from "./SystemModal";
 
 export default function App() {
   // Audio bridge lifecycle: stored mute, state subscription, first-gesture unlock.
@@ -59,6 +61,8 @@ export default function App() {
         <MuteToggle />
       </div>
 
+      <NetBanner />
+      <SystemModal />
       <RotateGuard />
     </div>
   );

@@ -26,6 +26,14 @@ import {
 } from "./appState";
 import { finalizeName } from "./format";
 import type { HudSnapshot } from "./hudModel";
+import {
+  getNetInfo,
+  netLobby,
+  netMode,
+  resetNetState,
+  type DebugNetInfo,
+  type NetMode,
+} from "./netState";
 import { hud, paused, result, session, syncResultFromState } from "./session";
 
 export interface DebugStartOptions {
@@ -56,12 +64,31 @@ export interface DebugUi {
   hud: HudSnapshot;
   party: PartyMember[];
   hasState: boolean;
+  /** M3 online info (docs/mp-contract.md): "local" outside rooms, else "host" / "guest". */
+  netRole: NetMode;
+  roomId: string | null;
+  hostPeerId: string | null;
+  selfPeerId: string | null;
+  /** Devices in the room incl. this one (1 when local / not in a room). */
+  peerCount: number;
+  /** Lobby roster while in a room (empty array outside rooms). */
+  lobbyDevices: DebugUiLobbyDevice[];
+}
+
+export interface DebugUiLobbyDevice {
+  peerId: string;
+  label: string;
+  isHost: boolean;
+  connected: boolean;
+  penguins: { name: string; colorIndex: number; penguinId: number | null }[];
 }
 
 export interface IcicleDebugApi {
   startRun(opts?: DebugStartOptions): boolean;
   getState(): RunState | null;
   getUi(): DebugUi;
+  /** Full room/lobby snapshot (link, status, roster) or null outside online rooms. */
+  getNet(): DebugNetInfo | null;
   teleportToDoor(): boolean;
   teleportToExit(): boolean;
   skipCollapse(): boolean;
@@ -150,6 +177,8 @@ function localPenguins(state: RunState): Penguin[] {
 function startRun(opts: DebugStartOptions = {}): boolean {
   const options = opts ?? {};
   const players = buildPlayers(options);
+  // Debug runs are always local: leave any online room first (no modal, no net state).
+  resetNetState();
   replaceParty(players);
   setScreen("game");
   session.startRun(players, options.seed);
@@ -164,6 +193,8 @@ function getState(): RunState | null {
 
 function getUi(): DebugUi {
   const state = session.state;
+  const lobby = netLobby();
+  const role = netMode();
   return {
     screen: screen(),
     phase: state?.phase ?? null,
@@ -181,13 +212,40 @@ function getUi(): DebugUi {
     hud: hud(),
     party: party.map((member) => ({ name: member.name, colorIndex: member.colorIndex })),
     hasState: state !== null,
+    netRole: role,
+    roomId: lobby?.roomId ?? null,
+    hostPeerId: lobby?.hostPeerId ?? null,
+    selfPeerId: lobby?.selfPeerId ?? null,
+    peerCount: lobby ? lobby.devices.length : 1,
+    lobbyDevices: lobby
+      ? lobby.devices.map((device) => ({
+          peerId: device.peerId,
+          label: device.label,
+          isHost: device.isHost,
+          connected: device.connected,
+          penguins: device.penguins.map((penguin) => ({
+            name: penguin.name,
+            colorIndex: penguin.colorIndex,
+            penguinId: penguin.penguinId,
+          })),
+        }))
+      : [],
   };
+}
+
+function getNet(): DebugNetInfo | null {
+  return getNetInfo();
+}
+
+/** Guest sessions only hold a read-only interpolated view: mutating debug hooks are host/local only. */
+function canDriveSim(): boolean {
+  return session.netRole !== "guest";
 }
 
 /** Moves every local penguin onto the current field leg's igloo door zone. */
 function teleportToDoor(): boolean {
   const state = session.state;
-  if (!state || state.phase !== "field") return false;
+  if (!canDriveSim() || !state || state.phase !== "field") return false;
   const door = state.layout.door;
   const count = state.penguins.length;
   state.penguins.forEach((p, i) => {
@@ -204,7 +262,7 @@ function teleportToDoor(): boolean {
 /** Moves every local penguin into the interior exit zone (all-in → instant exit). */
 function teleportToExit(): boolean {
   const state = session.state;
-  if (!state || state.phase !== "igloo_interior" || !state.interior) return false;
+  if (!canDriveSim() || !state || state.phase !== "igloo_interior" || !state.interior) return false;
   const exit = state.interior.exit;
   const cx = exit.x + exit.w / 2;
   const cy = exit.y + exit.h / 2;
@@ -222,7 +280,7 @@ function teleportToExit(): boolean {
 /** Shortens the collapse animation to a couple of ticks. */
 function skipCollapse(): boolean {
   const state = session.state;
-  if (!state || state.phase !== "collapse") return false;
+  if (!canDriveSim() || !state || state.phase !== "collapse") return false;
   state.collapseTimer = Math.min(state.collapseTimer, 0.05);
   return true;
 }
@@ -230,7 +288,7 @@ function skipCollapse(): boolean {
 /** Equips an item directly on a penguin (replaces the item in that slot). */
 function addItem(id: string, penguinIndex = 0): boolean {
   const state = session.state;
-  if (!state || !isItemId(id)) return false;
+  if (!canDriveSim() || !state || !isItemId(id)) return false;
   if (state.penguins.length === 0) return false;
   const index = clamp(Math.trunc(penguinIndex), 0, state.penguins.length - 1);
   const penguin = state.penguins[index];
@@ -245,7 +303,7 @@ function addItem(id: string, penguinIndex = 0): boolean {
  */
 function grantAllItems(penguinIndex?: number): boolean {
   const state = session.state;
-  if (!state || state.penguins.length === 0) return false;
+  if (!canDriveSim() || !state || state.penguins.length === 0) return false;
   const indices =
     typeof penguinIndex === "number"
       ? [clamp(Math.trunc(penguinIndex), 0, state.penguins.length - 1)]
@@ -262,7 +320,7 @@ function grantAllItems(penguinIndex?: number): boolean {
 /** Hurts Big Frost without killing him (hp never drops below 1); roars trigger on the next steps. */
 function hurtBoss(n: number): boolean {
   const state = session.state;
-  if (!state || state.phase !== "boss" || !state.boss) return false;
+  if (!canDriveSim() || !state || state.phase !== "boss" || !state.boss) return false;
   const boss = state.boss;
   if (boss.state === "dead") return false;
   const amount = typeof n === "number" && Number.isFinite(n) ? Math.abs(n) : 0;
@@ -273,12 +331,13 @@ function hurtBoss(n: number): boolean {
 /** Ends the boss fight in victory. */
 function killBoss(): boolean {
   const state = session.state;
-  if (!state || state.phase !== "boss" || !state.boss) return false;
+  if (!canDriveSim() || !state || state.phase !== "boss" || !state.boss) return false;
   state.boss.hp = 0;
   state.boss.state = "dead";
   state.kills += 1;
   finishRun(state, true, []);
   syncResultFromState();
+  session.flushHostSync();
   return true;
 }
 
@@ -288,7 +347,7 @@ function killBoss(): boolean {
  */
 function wipe(): boolean {
   const state = session.state;
-  if (!state || state.phase === "results") return false;
+  if (!canDriveSim() || !state || state.phase === "results") return false;
   session.setPaused(false);
   for (const p of state.penguins) {
     if (p.carryingId !== null) {
@@ -309,18 +368,20 @@ function wipe(): boolean {
   if (state.phase === "field" || state.phase === "boss") return true;
   finishRun(state, false, []);
   syncResultFromState();
+  session.flushHostSync();
   return true;
 }
 
 /** Simulation speed multiplier (1 = normal, 0 = frozen, up to 32). */
 function setSpeed(n: number): number {
+  if (!canDriveSim()) return session.speed;
   return session.setSpeed(n);
 }
 
 /** Opens every closed chest and spawns its two free items (returns how many opened). */
 function openChests(): number {
   const state = session.state;
-  if (!state) return 0;
+  if (!canDriveSim() || !state) return 0;
   let opened = 0;
   for (const chest of state.chests) {
     if (chest.opened) continue;
@@ -348,7 +409,7 @@ function openChests(): number {
 /** Triggers the sim's own interact logic for local penguins (pickup / chest / carry / drop). */
 function interact(): boolean {
   const state = session.state;
-  if (!state) return false;
+  if (!canDriveSim() || !state) return false;
   if (state.phase !== "field" && state.phase !== "igloo_interior" && state.phase !== "boss") {
     return false;
   }
@@ -367,6 +428,7 @@ export const debugApi: IcicleDebugApi = {
   startRun,
   getState,
   getUi,
+  getNet,
   teleportToDoor,
   teleportToExit,
   skipCollapse,

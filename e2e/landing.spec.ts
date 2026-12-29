@@ -23,8 +23,22 @@ test.describe("landing screen", () => {
     await expect(nameInput).toHaveValue("Pip");
     await expect(page.getByTestId("play-button")).toBeVisible();
     await expect(page.getByTestId("play-button")).toContainText("Play");
-    // Honest M3 note instead of dead multiplayer controls.
-    await expect(page.locator('[data-screen="landing"]')).toContainText(
+    // M3 online co-op is live: footer copy + the "Play online" panel (create / join).
+    const landingFooter = page.locator(".landing-foot");
+    await expect(landingFooter).toContainText("Online co-op · live");
+    await expect(landingFooter).toContainText(
+      "Create a room and share the link or QR — up to 6 penguins across devices, or play locally with up to six penguins on one device.",
+    );
+    await expect(page.locator(".build-note")).toHaveText("Blue-hour aurora · M3 preview");
+    const onlinePanel = page.getByTestId("online-panel");
+    await expect(onlinePanel).toBeVisible();
+    await expect(page.getByTestId("create-room")).toBeVisible();
+    await expect(page.getByTestId("join-code")).toBeVisible();
+    await expect(page.getByTestId("join-button")).toBeVisible();
+    // Opening the landing without ?room= leaves the join code empty.
+    await expect(page.getByTestId("join-code")).toHaveValue("");
+    // The old M0/M1 local-only placeholder note is gone.
+    await expect(page.locator('[data-screen="landing"]')).not.toContainText(
       "This preview plays locally with up to six penguins on one device.",
     );
     // Audio hint and the "Steer" briefing adapt to touch vs keyboard/mouse sessions.
@@ -91,5 +105,27 @@ test.describe("landing screen", () => {
     await page.getByTestId("play-button").click();
     await expect(page.locator('[data-screen="lobby"]')).toBeVisible();
     await expect(page.getByTestId("party-name-0")).toHaveValue("Pip");
+  });
+
+  test("online join validates the room code inline before contacting the network", async ({
+    page,
+  }) => {
+    await openApp(page);
+    const code = page.getByTestId("join-code");
+    // Empty code → inline hint, no room join attempt, stays on the landing screen.
+    await page.getByTestId("join-button").click();
+    await expect(page.getByTestId("net-join-status")).toContainText(
+      "Enter a room code to join, or create a new room.",
+    );
+    await expect(page.locator('[data-screen="landing"]')).toBeVisible();
+    // Too-short / malformed code → inline hint; a `~` code with a bad suffix is rejected too.
+    await code.fill("no");
+    await page.getByTestId("join-button").click();
+    await expect(page.getByTestId("net-join-status")).toContainText("That code doesn't look right");
+    await code.fill("abcd~short");
+    await page.getByTestId("join-button").click();
+    await expect(page.getByTestId("net-join-status")).toContainText("That code doesn't look right");
+    await expect(page.locator('[data-screen="landing"]')).toBeVisible();
+    expect((await page.evaluate(() => window.__ICICLE__.getUi())).netRole).toBe("local");
   });
 });

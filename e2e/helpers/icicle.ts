@@ -87,6 +87,9 @@ export function skipOnDesktop(testInfo: TestInfo): void {
  * keep the project's full 1280×720 / 844×390 viewports.
  */
 export async function useCompactViewport(page: Page): Promise<void> {
+  // Only needed under software rendering (CI or E2E_NO_GPU=1): hardware-accelerated local
+  // runs keep the project's full 1280×720 viewport and full-resolution screenshots.
+  if (!process.env.CI && process.env.E2E_NO_GPU !== "1") return;
   const size = page.viewportSize();
   if (size && size.width >= 1200) {
     await page.setViewportSize({ width: 800, height: 450 });
@@ -519,9 +522,10 @@ async function pollDebug<T>(
   arg: unknown,
   timeout: number,
 ): Promise<T | null> {
-  let matched: T | null = null;
   try {
-    const handle = await page.waitForFunction(
+    // Predicate returns a plain boolean: no JSHandle.jsonValue() round-trip is needed
+    // (saves one CDP round-trip per wait, which matters a lot on slow software CI).
+    await page.waitForFunction(
       ({ expr, value }) => {
         const ui = window.__ICICLE__.getUi();
         const state = window.__ICICLE__.getState();
@@ -529,14 +533,12 @@ async function pollDebug<T>(
         // snapshot in scope (ui, state, arg); never built from page/user-controlled input.
         // oxlint-disable-next-line typescript/no-implied-eval
         const fn = new Function("ui", "state", "arg", `return (${expr});`);
-        const result = fn(ui, state, value);
-        return result ? { result } : false;
+        return Boolean(fn(ui, state, value));
       },
       { expr: expression, value: arg },
       { timeout, polling: 50 },
     );
-    const payload = (await handle.jsonValue()) as { result: T };
-    matched = payload.result;
+    return true as T;
   } catch (error) {
     const last = await page
       .evaluate(() => {
@@ -564,12 +566,13 @@ async function pollDebug<T>(
       }`,
     );
   }
-  return matched;
 }
 
 /**
  * Polls `window.__ICICLE__.getUi()` / `getState()` until a JS expression over
- * `ui`, `state` and `arg` is truthy. Returns the truthy value.
+ * `ui`, `state` and `arg` is truthy. Resolves (true) as soon as the condition holds;
+ * throws a timeout error with the last UI/state summary otherwise. The expression's value
+ * is not returned (no extra round-trip) — read state separately when a value is needed.
  */
 export async function waitForUi<T = boolean>(
   page: Page,

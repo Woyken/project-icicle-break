@@ -5,36 +5,58 @@ huddle by campfires, throw snowballs at heat-stealing creatures, and try not to 
 with Solid 2 + PixiJS 8 and Vite+; hosted on GitHub Pages.
 
 **Live (production):** https://woyken.github.io/project-icicle-break/ — currently the M0
-scaffold on `main`; this branch (`t3/m2-cute-playable-game`) delivers M1 + M2.
+scaffold on `main`; this branch (`t3/m2-cute-playable-game`) delivers M1 + M2 + M3 online
+multiplayer.
 
 Every pull request gets a preview at `https://woyken.github.io/project-icicle-break/pr-preview/pr-<number>/`
 (also posted as a comment on the PR). Previews are removed automatically when the PR closes.
 
-> **Status — M1 + M2 complete on this branch:** a full single-device run is playable from
-> landing → lobby → 3 snowfield legs → 3 igloo interiors → Big Frost boss → results → lobby,
-> with all 18 items, 4 weapons, 3 set bonuses, all three enemy types + boss, freeze/thaw/carry/
-> frostbite, weather/FX, and bundled chiptune music + 40 SFX. Online co-op, split view and
-> phone touch support proper land in M3 (a basic single-player touch stick is already present).
+> **Status — M1 + M2 + M3 online multiplayer complete on this branch:** a full run is playable
+> solo, locally with up to 6 penguins on one device, or **online with up to 6 penguins across
+> devices** — create a room, share its link/QR, and play together over WebRTC (Trystero/Nostr
+> signalling, host-authoritative 30 Hz sim, 15 Hz binary snapshots, 20 Hz inputs, 120 ms
+> interpolation). Includes 18 items, 4 weapons, 3 set bonuses, all enemies + Big Frost,
+> freeze/thaw/carry/frostbite, weather/FX, and bundled chiptune music + 40 SFX.
 
 ## Screenshots
 
-| Moonlit snowfield                                                             | Igloo interior & offers                                                                      |
-| ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| ![Glowing igloo on the blue-hour snowfield](docs/screenshots/field-igloo.png) | ![Igloo interior with three offers, chest and exit mat](docs/screenshots/igloo-interior.png) |
-| **Contextual item card**                                                      | **Big Frost's Blizzard Roar**                                                                |
-| ![Ground-item card for Snowman's Coat](docs/screenshots/item-card.png)        | ![Big Frost roaring in the arena](docs/screenshots/boss-big-frost.png)                       |
-| **Victory results**                                                           | **Phone landscape with touch controls**                                                      |
-| ![Victory results screen](docs/screenshots/victory.png)                       | ![Mobile landscape item card showing Pick up Use](docs/screenshots/mobile-touch.png)         |
+| Moonlit snowfield                                                                                           | Igloo interior & offers                                                                                        |
+| ----------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| ![Glowing igloo on the blue-hour snowfield](docs/screenshots/field-igloo.png)                               | ![Igloo interior with three offers, chest and exit mat](docs/screenshots/igloo-interior.png)                   |
+| **Contextual item card**                                                                                    | **Big Frost's Blizzard Roar**                                                                                  |
+| ![Ground-item card for Snowman's Coat](docs/screenshots/item-card.png)                                      | ![Big Frost roaring in the arena](docs/screenshots/boss-big-frost.png)                                         |
+| **Victory results**                                                                                         | **Phone landscape with touch controls**                                                                        |
+| ![Victory results screen](docs/screenshots/victory.png)                                                     | ![Mobile landscape item card showing Pick up Use](docs/screenshots/mobile-touch.png)                           |
+| **Online host lobby — link + QR + roster**                                                                  | **Guest lobby — joined and waiting for host**                                                                  |
+| ![Host lobby with invite link, QR code, devices and Start run](docs/screenshots/multiplayer-host-lobby.png) | ![Guest lobby showing host and guest penguins, waiting for host](docs/screenshots/multiplayer-guest-lobby.png) |
 
 ## Play
 
+### Solo or local co-op
+
 1. Run `pnpm dev` (or open the live/PR-preview URL) and press **Play**.
 2. Optionally add local penguins in **Base Camp** (up to 6), then **Start run**.
-3. Steer through the storm, let snowballs auto-aim, warm up at fires/shelters and find the igloo.
+
+### Online multiplayer (2–6 penguins across devices)
+
+1. On the title screen enter your name and press **Create room**.
+2. In **Base Camp** share the invite link, room code or **QR** — each other device opens the link
+   (or enters the code) and presses **Join**. Guests can add local penguins too; the roster is
+   capped at 6 penguins total.
+3. The host presses **Start run**. The host runs the authoritative simulation; guests see the
+   world through interpolated 15 Hz snapshots and steer their own penguins with the same
+   controls.
+4. Win or wipe: the results screen returns everyone to the same lobby for another run. If the
+   host leaves, guests see “Host left the game”; a 7th penguin gets “Room is full (6 penguins)”.
+   A disconnected guest can rejoin before the interior exit to resume their penguin.
+
+### The run
+
+1. Steer through the storm, let snowballs auto-aim, warm up at fires/shelters and find the igloo.
    The blizzard blows out from the hidden igloo, so walk **into the wind** (the storm eases as you
    get closer). Stand on its glowing entry ring together, then inside you arrive on the bottom
    entry mat: grab an offer, open the chest, and gather on the **top exit mat** to leave.
-4. Survive three legs and topple **Big Frost** at the final wreck. Win or wipe, you return to
+2. Survive three legs and topple **Big Frost** at the final wreck. Win or wipe, you return to
    the lobby for another run.
 
 ### Controls
@@ -48,9 +70,32 @@ Every pull request gets a preview at `https://woyken.github.io/project-icicle-br
 | Touch       | Virtual stick + Use button (single player) |                                         |
 
 One keyboard player is supported by spec; P2's arrow-key fallback exists so local thaw, carry
-and frostbite mechanics are playable on one machine before M3's controller/split-view pass.
+and frostbite mechanics are playable on one machine. Local multi-penguin play shares one fitted
+camera; full dynamic split view remains a later pass.
 
-## What's in M1 + M2
+## What's in M1–M3
+
+### Online multiplayer (M3)
+
+- **Trystero 0.27 P2P rooms:** `appId: woyken/project-icicle-break`, Nostr signalling, verified
+  host via the `roles` plugin, `maxUsers: 6`, open-to-link rooms, no game server.
+- **Lobby & invites:** room link (`?room=<id>`), copy button, QR code (rendered with `qrcode`),
+  device-grouped roster (host + guests), editable local penguins, read-only remote penguins,
+  connection/signalling status, host-only Start run, guest “Waiting for host”.
+- **Host-authoritative sync:** host runs the 30 Hz sim; guests send binary inputs at 20 Hz
+  (plus on change) and receive compact binary snapshots at 15 Hz with 120 ms interpolation
+  (≤ 50 ms extrapolation), event ids so SFX/FX play once, and JSON structural sync on phase/leg/
+  layout changes. Guest view feeds the same renderer, HUD, audio and results overlay.
+- **Live party management:** add/remove/rename local penguins while waiting in the lobby syncs
+  live to every device; 6-penguin total cap; 7th joiner rejected with “Room is full (6 penguins)”;
+  joining mid-run rejected with “Run in progress”.
+- **Resilience:** guest disconnect marks their penguins disconnected (enemies ignore them; run
+  ends if nobody can act); rejoining the same room before the interior exit restores control via
+  a stored resume token; unrejoined seats are freed at the interior exit. Host leaving shows
+  “Host left the game” and returns guests to the title. Any player can send the room back to
+  lobby from results (same room, new run).
+- **Still pending from the wider M3 wishlist:** dynamic split view (local multi-penguin still
+  uses one fitted camera) and full gamepad-only lobby navigation.
 
 - **Full run loop:** seeded procedural legs (~30 s treks), 3 legs + boss, collapse transitions,
   igloo interiors entered from the bottom mat and exited through the top mat (smooth zoom-over
@@ -81,8 +126,9 @@ and frostbite mechanics are playable on one machine before M3's controller/split
 - **Audio:** 5 bundled tracks (explore ~40 s, igloo ~24 s, boss ~32 s, victory/wipe jingles)
   and 40 SFX, synthesized offline as chiptune AAC/WAV (1.37 MB total), played through Web
   Audio with unlock-on-gesture, crossfades and mute.
-- **Local co-op preview:** 2–6 local penguins on one device (P2 keyboard fallback, P3+ gamepads)
-  share one camera; full split view, Trystero networking, join QR and touch UI polish remain M3.
+- **Local co-op & touch:** 2–6 local penguins on one device (P2 keyboard fallback, P3+ gamepads)
+  share one fitted camera; touch devices get a virtual stick + Use button in landscape, and the
+  same online room UI works on phones (guest touch play + QR invite).
 
 ### Art & audio previews
 
@@ -99,6 +145,8 @@ and frostbite mechanics are playable on one machine before M3's controller/split
 - [`docs/requirements.md`](docs/requirements.md) — frozen requirements (D1–D29, catalog, enemy roster).
 - [`docs/spec.md`](docs/spec.md) — implementation spec: numbers, rules, protocol, milestones.
 - [`docs/impl-contracts.md`](docs/impl-contracts.md) — module contracts used while building M1/M2.
+- [`docs/mp-contract.md`](docs/mp-contract.md) — M3 networking protocol, host/guest session
+  contracts and multiplayer test plan.
 
 ## Development
 
@@ -125,16 +173,20 @@ python tools/audio/generate.py # regenerate music + SFX
 - **UI:** Solid 2 (`solid-js`, `@solidjs/web`, `@solidjs/vite-plugin`)
 - **Renderer:** PixiJS 8 (2D isometric pixel sprites, pooled tiles/particles, WebGL with Canvas fallback)
 - **Simulation:** in-house pure TypeScript, host-authoritative; 30 Hz fixed step, seeded per-leg RNG
-- **Networking (M3):** Trystero 0.27 over WebRTC data channels, up to 6 players
+- **Networking:** Trystero 0.27 (Nostr signalling + WebRTC data channels), host-authoritative,
+  binary snapshots/inputs, up to 6 penguins across devices; `qrcode` for invite QRs
 
 ### Layout
 
 ```
 src/
-  app/        Solid shell: Landing, Lobby, GameScreen, HUD, item card, results, modals, touch controls
-  state/      session loop (fixed 30 Hz accumulator), HUD view models, debug hooks, app state
+  app/        Solid shell: Landing (local + Create/Join room), Lobby (link/QR + device roster),
+              GameScreen, HUD, item card, results, system modals, touch controls
+  state/      session loop (fixed 30 Hz accumulator; host + interpolated guest modes), netState,
+              HUD view models, debug hooks, app state
+  net/        Trystero rooms, binary snapshot/input codec, protocol helpers, host/guest sessions
   input/      keyboard / gamepad mapping + DOM input manager
-  render/     PixiStage (layers, camera, weather, aurora, FX, telegraphs, indicators), sprite manifest
+  render/     PixiStage (layers, camera, weather, aurora, FX, telegraphs, transitions, indicators)
   audio/      Web Audio engine + manifests/tests
   sim/        pure TS simulation: items, leg/room generation, createRun, step, phases, systems/*
   styles/     Blue-hour aurora design tokens and pixel-art UI CSS
@@ -144,22 +196,30 @@ public/
 tools/
   art/        deterministic Pillow sprite generators + contact-sheet previews
   audio/      deterministic chiptune/SFX synthesizer and reports
-e2e/          Playwright E2E suite (desktop + mobile-landscape)
-docs/         requirements, spec, implementation contracts, reviews
+e2e/          Playwright E2E suite (desktop + mobile-landscape + multi-context online tests
+              against an in-process local Nostr relay)
+docs/         requirements, spec, implementation + multiplayer contracts, reviews, screenshots
 ```
 
 ### Testing & CI/CD
 
-- **461 unit/component tests across 22 files** cover heat math, thaw/carry/frostbite, all 18
+- **530 unit/component tests across 26 files** cover heat math, thaw/carry/frostbite, all 18
   items and set bonuses, weapons + pierce + Flurry, enemy/boss AI, offers/chests/swap, exit
   timer, spawning, leg/room generation, audio mapping/payload budget, HUD models, input mapping,
-  camera/boss/weather math, plus a legitimate no-cheat `step()` full-run bot to victory and full
-  SFX event coverage.
+  camera/boss/weather/transition math, the binary multiplayer codec + host/guest session logic
+  (fake-room integration tests), plus a legitimate no-cheat `step()` full-run bot to victory and
+  full SFX event coverage.
 - **Playwright E2E** runs on Chromium desktop and mobile-landscape: landing/lobby/game flows,
   real keyboard movement, pause/mute, item card, chest/swap, majority countdown reset, full run
   to victory and wipe via debug hooks, touch controls (including quick-tap latch), boss intro
-  framing and portrait guard — 33 passing tests (23 project-inapplicable skips), verified under
-  both hardware GL and the CI-equivalent software renderer.
+  framing and portrait guard. Multiplayer specs use two/three isolated browser contexts plus an
+  in-process local Nostr relay: host room creation with link/QR, guest join, live roster sync,
+  guest input → host state, online run through igloos/legs/boss to Victory, guest-requested
+  return to lobby, second run, 6-penguin cap / room-full rejection, host-left modal, and debug
+  finish-result mirroring. **42 passing tests** locally (30 project-inapplicable skips); **37
+  active tests** in the CI-mode software run, all green. Production builds use Trystero's
+  default public Nostr relays for signalling (no game server); some browser relay connection
+  warnings can appear if an individual public relay is down, while others carry the room.
 - `.github/workflows/ci.yml` — on PRs and `main`: `vp check`, `vp test run`, `vp build`,
   Playwright (desktop + mobile-landscape).
 - `.github/workflows/pages.yml` — on push to `main`: gates + deploy `dist/` to the root of

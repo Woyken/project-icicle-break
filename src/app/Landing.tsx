@@ -4,6 +4,7 @@ import { audioUi, playUiSfx } from "../state/audioBridge";
 import { NAME_MAX_LENGTH } from "../state/format";
 import { touchMode } from "../state/inputMode";
 import AuroraBackdrop from "./AuroraBackdrop";
+import OnlinePanel from "./OnlinePanel";
 import Sprite from "./Sprite";
 
 interface HowStep {
@@ -204,15 +205,17 @@ export default function Landing() {
           <Diorama />
           <HowToPlay />
         </section>
+
+        <OnlinePanel />
       </div>
 
       <footer class="landing-foot">
         <p class="m3-note">
-          <span class="m3-tag">Online co-op · M3</span>
-          Invite links &amp; QR are on the way. This preview plays locally with up to six penguins
-          on one device.
+          <span class="m3-tag">Online co-op · live</span>
+          Create a room and share the link or QR — up to 6 penguins across devices, or play locally
+          with up to six penguins on one device.
         </p>
-        <p class="build-note">Blue-hour aurora · M1/M2 preview</p>
+        <p class="build-note">Blue-hour aurora · M3 preview</p>
       </footer>
     </main>
   );
