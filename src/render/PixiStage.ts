@@ -3544,6 +3544,7 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     const pulse = 1 + 0.07 * Math.sin(animTime * TAU * 2);
     // Each pane has its own camera and edge clipping for the local penguins it contains.
     for (const pane of panes) {
+      if (pane.closing) continue;
       const paneIds = new Set(pane.ids);
       for (const p of state.penguins) {
         if (!localSet.has(p.id) || !paneIds.has(p.id)) continue;
@@ -3636,8 +3637,19 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       });
     }
     // Draw only the shared boundary between adjacent panes. During the 0.35 s split/merge
-    // tween the animated rectangles overlap, so adjacency appears cleanly once they meet.
+    // tween the animated rectangles overlap, so adjacency appears cleanly once they meet;
+    // while a merge backdrop is being wiped, follow the active pane's leading edge instead.
     sc.paneSeams.clear();
+    const seamV = (x: number, y0: number, y1: number): void => {
+      if (y1 - y0 <= 1) return;
+      sc.paneSeams.moveTo(x, y0).lineTo(x, y1).stroke({ width: 3, color: INK, alpha: 0.85 });
+      sc.paneSeams.moveTo(x, y0).lineTo(x, y1).stroke({ width: 1, color: 0xbfe4ff, alpha: 0.4 });
+    };
+    const seamH = (x0: number, x1: number, y: number): void => {
+      if (x1 - x0 <= 1) return;
+      sc.paneSeams.moveTo(x0, y).lineTo(x1, y).stroke({ width: 3, color: INK, alpha: 0.85 });
+      sc.paneSeams.moveTo(x0, y).lineTo(x1, y).stroke({ width: 1, color: 0xbfe4ff, alpha: 0.4 });
+    };
     const touchTol = 1.5;
     for (let i = 0; i < panes.length; i++) {
       const a = panes[i];
@@ -3654,16 +3666,7 @@ export function createPixiStage(host: HTMLElement): PixiStage {
           let sx: number | null = null;
           if (Math.abs(ra.x + ra.w - rb.x) <= touchTol) sx = (ra.x + ra.w + rb.x) / 2;
           else if (Math.abs(rb.x + rb.w - ra.x) <= touchTol) sx = (rb.x + rb.w + ra.x) / 2;
-          if (sx !== null) {
-            sc.paneSeams
-              .moveTo(sx, y0)
-              .lineTo(sx, y1)
-              .stroke({ width: 3, color: INK, alpha: 0.85 });
-            sc.paneSeams
-              .moveTo(sx, y0)
-              .lineTo(sx, y1)
-              .stroke({ width: 1, color: 0xbfe4ff, alpha: 0.4 });
-          }
+          if (sx !== null) seamV(sx, y0, y1);
         }
         const x0 = Math.max(ra.x, rb.x);
         const x1 = Math.min(ra.x + ra.w, rb.x + rb.w);
@@ -3672,15 +3675,28 @@ export function createPixiStage(host: HTMLElement): PixiStage {
           let sy: number | null = null;
           if (Math.abs(ra.y + ra.h - rb.y) <= touchTol) sy = (ra.y + ra.h + rb.y) / 2;
           else if (Math.abs(rb.y + rb.h - ra.y) <= touchTol) sy = (rb.y + rb.h + ra.y) / 2;
-          if (sy !== null) {
-            sc.paneSeams
-              .moveTo(x0, sy)
-              .lineTo(x1, sy)
-              .stroke({ width: 3, color: INK, alpha: 0.85 });
-            sc.paneSeams
-              .moveTo(x0, sy)
-              .lineTo(x1, sy)
-              .stroke({ width: 1, color: 0xbfe4ff, alpha: 0.4 });
+          if (sy !== null) seamH(x0, x1, sy);
+        }
+      }
+    }
+    for (const active of panes) {
+      if (active.closing) continue;
+      const ra = active.rect;
+      for (const back of panes) {
+        if (!back.closing) continue;
+        const rb = back.rect;
+        const y0 = Math.max(ra.y, rb.y);
+        const y1 = Math.min(ra.y + ra.h, rb.y + rb.h);
+        if (y1 - y0 > 1) {
+          for (const x of [ra.x, ra.x + ra.w]) {
+            if (x > rb.x + 0.5 && x < rb.x + rb.w - 0.5) seamV(x, y0, y1);
+          }
+        }
+        const x0 = Math.max(ra.x, rb.x);
+        const x1 = Math.min(ra.x + ra.w, rb.x + rb.w);
+        if (x1 - x0 > 1) {
+          for (const y of [ra.y, ra.y + ra.h]) {
+            if (y > rb.y + 0.5 && y < rb.y + rb.h - 0.5) seamH(x0, x1, y);
           }
         }
       }

@@ -39,6 +39,11 @@ export interface SplitPane {
   rect: PaneRect;
   /** Current smoothed camera for this pane. */
   cam: CameraState;
+  /**
+   * True for a previous pane kept behind the active panes while a merge tween expands
+   * the surviving pane over it (smooth join-back, no pop).
+   */
+  closing?: boolean;
 }
 
 export const SPLIT_TRIGGER_FRACTION = 0.8;
@@ -69,20 +74,32 @@ interface PaneRuntime {
   cam: CameraState;
 }
 
+/** Previous sibling pane drawn underneath the expanding survivor while merging. */
+interface ClosingRuntime {
+  key: string;
+  ids: number[];
+  rect: PaneRect;
+  cam: CameraState;
+  targetPose: CameraPose;
+  elapsed: number;
+}
+
 export interface SplitViewState {
   tree: SplitNode | null;
   panes: Map<string, PaneRuntime>;
+  closing: ClosingRuntime[];
 }
 
 type ScreenPositions = Map<number, { x: number; y: number }>;
 
 export function createSplitViewState(): SplitViewState {
-  return { tree: null, panes: new Map() };
+  return { tree: null, panes: new Map(), closing: [] };
 }
 
 export function resetSplitViewState(state: SplitViewState): void {
   state.tree = null;
   state.panes.clear();
+  state.closing = [];
 }
 
 function easeOutCubic(t: number): number {
@@ -122,21 +139,6 @@ function lerpRect(a: PaneRect, b: PaneRect, t: number): PaneRect {
     w: lerp(a.w, b.w, t),
     h: lerp(a.h, b.h, t),
   };
-}
-
-function unionRects(rects: readonly PaneRect[]): PaneRect {
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const r of rects) {
-    minX = Math.min(minX, r.x);
-    minY = Math.min(minY, r.y);
-    maxX = Math.max(maxX, r.x + r.w);
-    maxY = Math.max(maxY, r.y + r.h);
-  }
-  if (!Number.isFinite(minX)) return { x: 0, y: 0, w: 0, h: 0 };
-  return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
 }
 
 interface ProjectedSpan {
@@ -392,6 +394,20 @@ export function updateSplitView(
 
   const stepDt = dt > 0 ? dt : 0;
   const next = new Map<string, PaneRuntime>();
+  // Keep in-flight merge backdrops unless the layout is splitting again.
+  const prevClosing = state.closing ?? [];
+  const nextClosing: ClosingRuntime[] = [];
+  if (leaves.length <= prev.size) {
+    for (const c of prevClosing) {
+      const elapsed = Math.min(SPLIT_TRANSITION_DURATION, c.elapsed + stepDt);
+      if (elapsed >= SPLIT_TRANSITION_DURATION) continue;
+      nextClosing.push({
+        ...c,
+        elapsed,
+        cam: smoothCamera(c.cam, c.targetPose, stepDt),
+      });
+    }
+  }
   for (const leaf of leaves) {
     const key = keyOf(leaf.ids);
     const targetRect = leaf.rect;
@@ -417,7 +433,7 @@ export function updateSplitView(
       }
       let rect: PaneRect;
       if (tweening) {
-        tweenElapsed = Math.min(SPLIT_TRANSITION_DURATION, tweenElapsed + Math.max(0, stepDt));
+        tweenElapsed = Math.min(SPLIT_TRANSITION_DURATION, tweenElapsed + stepDt);
         const t = clamp(tweenElapsed / SPLIT_TRANSITION_DURATION, 0, 1);
         rect = lerpRect(fromRect, toRect, easeOutCubic(t));
         if (t >= 1) {
@@ -440,8 +456,9 @@ export function updateSplitView(
       continue;
     }
 
-    // New pane: start from the pane that contained its penguins (split: parent full pane;
-    // merge: union of the merged panes) and animate rect + camera into place.
+    // New pane: split children grow out of the parent pane; merged groups expand from
+    // their first (left/top) previous pane, while the other previous panes stay behind as
+    // opaque backdrops that get wiped away as the survivor covers the screen (no pop).
     const targetSet = new Set(leaf.ids);
     const sources = [...prev.values()].filter((p) => p.ids.some((id) => targetSet.has(id)));
     let fromRect: PaneRect;
@@ -453,30 +470,28 @@ export function updateSplitView(
       fromRect = { ...sources[0].rect };
       fromCam = { ...sources[0].cam };
     } else {
-      fromRect = unionRects(sources.map((s) => s.rect));
-      let total = 0;
-      let sx = 0;
-      let sy = 0;
-      let sz = 0;
-      for (const s of sources) {
-        const weight = Math.max(1, s.rect.w * s.rect.h);
-        total += weight;
-        sx += s.cam.x * weight;
-        sy += s.cam.y * weight;
-        sz += s.cam.zoom * weight;
+      const anchor = sources[0];
+      fromRect = { ...anchor.rect };
+      fromCam = { ...anchor.cam };
+      for (let si = 1; si < sources.length; si++) {
+        const s = sources[si];
+        const elapsed = Math.min(SPLIT_TRANSITION_DURATION, stepDt);
+        if (elapsed >= SPLIT_TRANSITION_DURATION) continue;
+        nextClosing.push({
+          key: `close:${key}:${s.ids.join(",")}`,
+          ids: [...s.ids],
+          rect: { ...s.rect },
+          cam: { ...s.cam },
+          targetPose: { ...targetPose },
+          elapsed,
+        });
       }
-      fromCam = {
-        x: sx / total,
-        y: sy / total,
-        zoom: sz / total,
-        initialized: true,
-      };
     }
     let tweening = !emitRectsEqual(fromRect, targetRect);
     let tweenElapsed = 0;
     let rect: PaneRect;
     if (tweening) {
-      tweenElapsed = Math.min(SPLIT_TRANSITION_DURATION, Math.max(0, stepDt));
+      tweenElapsed = Math.min(SPLIT_TRANSITION_DURATION, stepDt);
       const t = clamp(tweenElapsed / SPLIT_TRANSITION_DURATION, 0, 1);
       rect = lerpRect(fromRect, targetRect, easeOutCubic(t));
       if (t >= 1) {
@@ -499,11 +514,23 @@ export function updateSplitView(
   }
 
   state.panes = next;
-  return leaves.map((leaf) => {
+  state.closing = nextClosing;
+  const result: SplitPane[] = [];
+  for (const c of nextClosing) {
+    result.push({
+      key: c.key,
+      ids: [...c.ids],
+      rect: { ...c.rect },
+      cam: c.cam,
+      closing: true,
+    });
+  }
+  for (const leaf of leaves) {
     const key = keyOf(leaf.ids);
     const rt = next.get(key)!;
-    return { key, ids: [...rt.ids], rect: { ...rt.rect }, cam: rt.cam };
-  });
+    result.push({ key, ids: [...rt.ids], rect: { ...rt.rect }, cam: rt.cam });
+  }
+  return result;
 }
 
 /** Number of panes the current split-view tree is showing (for tests / diagnostics). */

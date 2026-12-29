@@ -174,6 +174,51 @@ describe("split view layout (spec §4)", () => {
     }
   });
 
+  it("join-back is smooth: survivor expands over a closing backdrop, then the backdrop drops", () => {
+    const state = createSplitViewState();
+    const far = [alongX(1, 0), alongX(2, 14)];
+    const near = [alongX(1, 0), alongX(2, 8)];
+    const split = frames(state, far, 1.0);
+    expect(split).toHaveLength(2);
+    const leftCamX = split[0].cam.x;
+    const rightCamX = split[1].cam.x;
+
+    // First merge frame: right pane becomes a closing backdrop behind the expanding left pane.
+    const dt = 1 / 60;
+    let panes = updateSplitView(state, near, W, H, dt);
+    const closing = panes.filter((p) => p.closing);
+    const active = panes.filter((p) => !p.closing);
+    expect(closing).toHaveLength(1);
+    expect(active).toHaveLength(1);
+    expect(panes[0].closing).toBe(true); // closings render behind active panes
+    expect(closing[0].rect).toEqual({ x: W / 2, y: 0, w: W / 2, h: H });
+    expect(active[0].ids).toEqual([1, 2]);
+    expect(active[0].rect.x).toBeCloseTo(0, 3);
+    expect(active[0].rect.y).toBeCloseTo(0, 3);
+    // Active pane starts near the left camera (no snap to the midpoint) and grows smoothly.
+    expect(active[0].cam.x).toBeGreaterThan(leftCamX);
+    expect(active[0].cam.x).toBeLessThan(rightCamX);
+    expect(active[0].cam.x - leftCamX).toBeLessThan((rightCamX - leftCamX) * 0.1);
+    expect(active[0].rect.w).toBeGreaterThan(W / 2);
+    expect(active[0].rect.w).toBeLessThan(W);
+
+    // Mid-transition: still painted as two layers, survivor covering more of the backdrop.
+    for (let i = 0; i < 10; i++) panes = updateSplitView(state, near, W, H, dt);
+    expect(panes.some((p) => p.closing)).toBe(true);
+    const midActive = panes.find((p) => !p.closing)!;
+    expect(midActive.rect.w).toBeGreaterThan(W * 0.7);
+    expect(midActive.rect.w).toBeLessThan(W);
+    expect(midActive.rect.h).toBeCloseTo(H, 3);
+
+    // After 0.35 s the survivor exactly fills the stage and the backdrop is gone.
+    for (let i = 0; i < 30; i++) panes = updateSplitView(state, near, W, H, dt);
+    expect(panes).toHaveLength(1);
+    expect(panes[0].closing).toBeUndefined();
+    expect(panes[0].ids).toEqual([1, 2]);
+    expect(panes[0].rect).toEqual({ x: 0, y: 0, w: W, h: H });
+    expect(panes[0].cam.zoom).toBeCloseTo(baseZoom(W, H), 4);
+  });
+
   it("reset returns the view to a fresh single pane state", () => {
     const state = createSplitViewState();
     frames(state, [alongX(1, 0), alongX(2, 14)], 1.0);
