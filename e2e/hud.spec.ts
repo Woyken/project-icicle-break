@@ -1,5 +1,7 @@
 import {
   expect,
+  freezeOnPhase,
+  freezeWhen,
   openApp,
   penguins,
   placePenguin,
@@ -272,20 +274,29 @@ test.describe("HUD invariants: no cold bars, no inventory strip, no screen frost
     for (let leg = 1; leg <= 3; leg++) {
       await teleportToDoor(page);
       await waitForUi(page, `ui.phase === 'igloo_interior' && ui.leg === ${leg}`);
+      // Freeze each collapse in-page the moment it starts; on leg 3 also freeze the boss
+      // intro on arrival (the 1.5 s intro would otherwise expire during slow round-trips).
+      await freezeWhen(
+        page,
+        `state !== null && state.phase === 'collapse' && state.leg === ${leg}`,
+      );
       await teleportToExit(page);
-      await waitForUi(page, "ui.phase === 'collapse'");
+      await waitForUi(page, `ui.phase === 'collapse' && ui.leg === ${leg} && ui.speed === 0`);
+      if (leg === 3) await freezeOnPhase(page, "boss");
       await skipCollapse(page);
       await waitForUi(
         page,
         leg < 3
           ? `ui.phase === 'field' && ui.leg === ${leg + 1}`
-          : "ui.phase === 'boss' && ui.bossHp === 600",
+          : "ui.phase === 'boss' && ui.bossHp === 600 && ui.speed === 0",
       );
     }
-    await waitForUi(page, "ui.phase === 'boss' && ui.hud.boss?.hp === 600");
-    // Freeze the 1.5 s intro so its HUD can be asserted deterministically at any render speed.
-    await setSpeed(page, 0);
-    await waitForUi(page, "ui.hud.boss?.intro === true && ui.hud.banner === null");
+    // The boss watcher froze the 1.5 s intro on the first boss frame, so its HUD can be
+    // asserted deterministically at any render speed.
+    await waitForUi(
+      page,
+      "ui.phase === 'boss' && ui.hud.boss?.hp === 600 && ui.hud.boss?.intro === true && ui.hud.banner === null && ui.speed === 0",
+    );
 
     // Intro: boss bar + inline "Big Frost awakens!" hint + canvas + controls ONLY.
     // There is no separate transition banner and no wind tutorial during the intro.
@@ -318,6 +329,8 @@ test.describe("HUD invariants: no cold bars, no inventory strip, no screen frost
       page,
       "ui.bossState === 'idle' && ui.hud.banner === null && ui.hud.boss?.intro === false",
     );
+    // Freeze right at idle so the idle-HUD assertions can't race the boss's next action.
+    await setSpeed(page, 0);
     await expect(page.getByTestId("boss-intro-hint")).toHaveCount(0);
     await expect(page.getByTestId("transition-banner")).toHaveCount(0);
     await expect(page.getByTestId("item-card")).toHaveCount(0);

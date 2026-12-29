@@ -4,6 +4,7 @@ import {
   expectFitsInViewport,
   expectNoHorizontalOverflow,
   fastForwardToBoss,
+  freezeOnPhase,
   getUi,
   interior,
   killBoss,
@@ -29,7 +30,9 @@ test.describe("mobile landscape (844×390, touch)", () => {
     skipOnDesktop(testInfo);
   });
 
-  test("landing/lobby/game fit the viewport; touch controls show and the stick drags P1", async ({
+  // Split into two lean tests (UI flow/layout vs. stick drag): slower CI runners time out
+  // when the whole landing → lobby → game → drag sequence runs in one test.
+  test("landing/lobby/game fit the viewport; wind tutorial and touch controls show", async ({
     page,
   }) => {
     await useLightMobileRendering(page);
@@ -69,8 +72,19 @@ test.describe("mobile landscape (844×390, touch)", () => {
     await capture(page, "mobile-field");
 
     // Touch controls must fit inside the viewport.
-    const stickBox = await expectFitsInViewport(page, '[data-testid="touch-stick"]', "touch stick");
+    await expectFitsInViewport(page, '[data-testid="touch-stick"]', "touch stick");
     await expectFitsInViewport(page, '[data-testid="touch-interact"]', "touch interact");
+  });
+
+  test("virtual stick drag moves P1 and releasing the stick stops it", async ({ page }) => {
+    await useLightMobileRendering(page);
+    await openApp(page);
+    // Start directly via the debug hook (the lobby start flow is covered above).
+    await startRun(page, { seed: 8442, players: ["Pip"] });
+    await waitForUi(page, "ui.phase === 'field' && ui.leg === 1 && state.tick > 2");
+    await expect(page.getByTestId("touch-controls")).toBeVisible();
+
+    const stickBox = await expectFitsInViewport(page, '[data-testid="touch-stick"]', "touch stick");
 
     // --- Drag the virtual stick to the right → P1 moves (+x, -y in the iso projection).
     const before = (await penguins(page))[0]!;
@@ -83,7 +97,7 @@ test.describe("mobile landscape (844×390, touch)", () => {
       page,
       "Math.hypot(state.penguins[0].x - arg.x, state.penguins[0].y - arg.y) > 0.5",
       { x: before.x, y: before.y },
-      6000,
+      8000,
     );
     await page.mouse.up();
     const moved = (await penguins(page))[0]!;
@@ -108,15 +122,16 @@ test.describe("mobile landscape (844×390, touch)", () => {
     await openApp(page);
     await startRun(page, { seed: 8441, players: ["Pip"] });
     await waitForUi(page, "ui.phase === 'field' && state.tick > 1");
-    await teleportToDoor(page);
-    await waitForUi(page, "ui.phase === 'igloo_interior' && ui.leg === 1");
 
-    // The field-only wind tutorial is gone in the interior. Freeze the sim while the 1.2 s
-    // enter reveal settles so the captured interior is the fully revealed room (frames still
-    // render while speed is 0, so the HUD/card still updates).
+    // The field-only wind tutorial is gone in the interior. The in-page watcher freezes the
+    // sim on the first interior frame; we then wait in real time for the 1.2 s enter reveal
+    // to settle so the captured interior is the fully revealed room (frames still render
+    // while speed is 0, so the HUD/card still updates).
+    await freezeOnPhase(page, "igloo_interior");
+    await teleportToDoor(page);
+    await waitForUi(page, "ui.phase === 'igloo_interior' && ui.leg === 1 && ui.speed === 0");
     await expect(page.getByTestId("wind-tutorial")).toHaveCount(0);
     expect((await getUi(page)).hud.windTutorial).toBeNull();
-    await setSpeed(page, 0);
     await settleTransition(page, "enter");
 
     const room = await interior(page);
@@ -261,8 +276,8 @@ test.describe("mobile landscape (844×390, touch)", () => {
     await useLightMobileRendering(page);
     await openApp(page);
     await startRun(page, { seed: 8440, players: ["Pip"] });
-    await setSpeed(page, 1);
-    await fastForwardToBoss(page);
+    // Freeze on the boss intro (in-page watcher) and finish the fight immediately.
+    await fastForwardToBoss(page, { freezeBoss: true });
 
     await killBoss(page);
     await waitForUi(

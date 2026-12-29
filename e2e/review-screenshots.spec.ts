@@ -11,6 +11,8 @@ import {
   capture,
   expect,
   fastForwardToBoss,
+  freezeOnPhase,
+  freezeWhen,
   hurtBoss,
   interior,
   killBoss,
@@ -31,6 +33,9 @@ test.describe.configure({ mode: "serial" });
 
 test.describe("visual review screenshots (desktop)", () => {
   test.beforeEach(({ browserName: _browserName }, testInfo) => {
+    // Visual-review captures are local-only evidence: under the software-rendered CI
+    // runner they are slow, flaky and not needed for any product check.
+    test.skip(Boolean(process.env.CI), "review-only captures are skipped in CI");
     skipOnMobile(testInfo);
   });
 
@@ -77,11 +82,11 @@ test.describe("visual review screenshots (desktop)", () => {
     await waitForUi(page, "ui.phase === 'field' && ui.leg === 1 && state.tick > 1");
 
     // Interior at the bottom entry mat: intro banner + 3 offers mid-room + chest at the top.
-    // Freeze the sim as soon as we are inside so the HUD stays at the intro banner, then
-    // wait in real time for the 1.2 s exterior→interior reveal to finish before capturing.
+    // The in-page watcher freezes the sim on the first interior frame so the HUD stays at
+    // the intro banner, then we wait in real time for the 1.2 s exterior→interior reveal.
+    await freezeOnPhase(page, "igloo_interior");
     await teleportToDoor(page);
-    await waitForUi(page, "ui.phase === 'igloo_interior' && ui.leg === 1");
-    await setSpeed(page, 0);
+    await waitForUi(page, "ui.phase === 'igloo_interior' && ui.leg === 1 && ui.speed === 0");
     await expect(page.getByTestId("exit-banner")).toBeVisible();
     await expect(page.getByTestId("wind-tutorial")).toHaveCount(0);
     await settleTransition(page, "enter");
@@ -113,15 +118,19 @@ test.describe("visual review screenshots (desktop)", () => {
     const room = await interior(page);
     const cx = room.exit.x + room.exit.w / 2;
     const cy = room.exit.y + room.exit.h / 2;
+    // Freeze in-page once the running countdown reads 8.6 s ("Leaving in 9…") so the banner
+    // text and progress bar are held at that exact state for the capture.
+    await freezeWhen(
+      page,
+      "state !== null && state.interior !== null && state.interior.exitRunning === true && state.interior.exitTimer <= 8.6",
+    );
     await placePenguin(page, 0, cx, cy);
     await placePenguin(page, 1, cx + 0.35, cy);
     await placePenguin(page, 2, 8, 4);
     await waitForUi(
       page,
-      "ui.phase === 'igloo_interior' && state.interior !== null && state.interior.exitRunning === true && state.interior.exitTimer < 8.95 && state.interior.exitTimer > 8.2 && ui.hud.exitBanner?.tone === 'leaving'",
+      "ui.phase === 'igloo_interior' && state.interior !== null && state.interior.exitRunning === true && state.interior.exitTimer <= 8.6 && state.interior.exitTimer > 8.0 && ui.hud.exitBanner?.tone === 'leaving' && ui.speed === 0",
     );
-    // Freeze the sim so the banner text stays "Leaving in 9…" at any render speed.
-    await setSpeed(page, 0);
     await expect(page.getByTestId("exit-banner")).toContainText(/Leaving in 9…/);
     await settleFrames(page, 4);
     await capture(page, "exit-countdown");
@@ -130,10 +139,12 @@ test.describe("visual review screenshots (desktop)", () => {
   test("boss-roar and victory", async ({ page }) => {
     await openApp(page);
     await startRun(page, { seed: 6060, players: ["Pip"] });
-    await fastForwardToBoss(page);
-    // Let the interior→collapse exit overlay finish before staging the boss fight.
+    // Freeze the boss intro on arrival; the exit overlay still finishes in real time.
+    await fastForwardToBoss(page, { freezeBoss: true });
     await settleTransition(page, "exit");
-    await waitForUi(page, "ui.bossState === 'idle' && (ui.hud.boss?.hp ?? 0) >= 580", null, 6000);
+    await waitForUi(page, "ui.phase === 'boss' && ui.bossState === 'intro' && ui.speed === 0");
+    await setSpeed(page, 1);
+    await waitForUi(page, "ui.bossState === 'idle' && (ui.hud.boss?.hp ?? 0) >= 580", null, 12000);
 
     await hurtBoss(page, 210);
     await waitForUi(

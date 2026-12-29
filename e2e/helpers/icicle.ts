@@ -39,6 +39,14 @@ export const test = base.extend<{ consoleIssues: ConsoleIssues }>({
       page.on("console", (message) => {
         if (message.type() === "error") issues.consoleErrors.push(message.text());
       });
+      // Optional slow-machine stress simulation (local only): throttle the renderer CPU via
+      // CDP so the software-rendered CI case can be reproduced even harsher
+      // (e.g. E2E_CPU_THROTTLE=3).
+      const throttle = Number(process.env.E2E_CPU_THROTTLE ?? "0");
+      if (Number.isFinite(throttle) && throttle > 1) {
+        const client = await page.context().newCDPSession(page);
+        await client.send("Emulation.setCPUThrottlingRate", { rate: throttle });
+      }
       await use(issues);
       expect(issues.pageErrors, `Uncaught page errors during "${testInfo.title}"`).toEqual([]);
       expect(issues.consoleErrors, `console.error output during "${testInfo.title}"`).toEqual([]);
@@ -158,18 +166,102 @@ export async function teleportToExit(page: Page): Promise<void> {
   expect(ok, "debug.teleportToExit() should return true inside an igloo").toBe(true);
 }
 
+/**
+ * Shortens the 2.2 s collapse to a couple of ticks. Tolerant by design: the caller
+ * normally freezes the collapse in-page first (freezeOnPhase/freezeWhen), but if a very
+ * slow round-trip let the collapse finish naturally and the run already reached the next
+ * phase (field or boss), that counts as already skipped. Fails only in any other phase.
+ * Any armed freeze watcher targeting the next phase is left armed.
+ */
 export async function skipCollapse(page: Page): Promise<void> {
-  // Freeze the sim first: on slow software-rendered CI frames the 2.2 s collapse
-  // animation could otherwise finish between our polling round-trips. Done in one
-  // evaluate so there is no window where the timer runs while we shorten it.
-  const ok = await page.evaluate(() => {
+  const result = await page.evaluate(() => {
     const api = window.__ICICLE__;
-    api.setSpeed(0);
-    const skipped = api.skipCollapse();
-    api.setSpeed(1);
-    return skipped;
+    const phase = api.getState()?.phase ?? null;
+    if (phase === "collapse") {
+      api.setSpeed(0);
+      const skipped = api.skipCollapse();
+      api.setSpeed(1);
+      return skipped ? "skipped" : "failed";
+    }
+    if (phase === "field" || phase === "boss") {
+      api.setSpeed(1);
+      return `already-past:${phase}`;
+    }
+    return `unexpected-phase:${phase}`;
   });
-  expect(ok, "debug.skipCollapse() should return true during the collapse").toBe(true);
+  expect(
+    result === "skipped" || result.startsWith("already-past"),
+    `debug.skipCollapse() expected the collapse phase (or the phase after it), got ${result}`,
+  ).toBe(true);
+}
+
+/**
+ * Runs inside the page (serialized by Playwright, so it must stay self-contained): installs
+ * an in-page watcher that calls `setSpeed(0)` as soon as `expression` over `(ui, state)`
+ * is truthy. The watcher checks from a 0 ms timer (between frames) and after each rAF, then
+ * stops itself. Only one watcher is active per page; a new one replaces the previous.
+ */
+function installFreezeWatcherInPage(expression: string): void {
+  const w = window as unknown as {
+    __icicleFreeze?: { raf: number; timer: number; stop: () => void };
+  };
+  w.__icicleFreeze?.stop();
+  const check = (): boolean => {
+    const ui = window.__ICICLE__.getUi();
+    const state = window.__ICICLE__.getState();
+    // Expression is a test-author string evaluated in the page with (ui, state) in scope.
+    // oxlint-disable-next-line typescript/no-implied-eval
+    const fn = new Function("ui", "state", `return (${expression});`);
+    if (fn(ui, state)) {
+      window.__ICICLE__.setSpeed(0);
+      return true;
+    }
+    return false;
+  };
+  const handle = {
+    raf: 0,
+    timer: 0,
+    stop: () => {
+      cancelAnimationFrame(handle.raf);
+      clearInterval(handle.timer);
+    },
+  };
+  handle.timer = window.setInterval(() => {
+    if (check()) handle.stop();
+  }, 0);
+  const tick = () => {
+    if (check()) {
+      handle.stop();
+      return;
+    }
+    handle.raf = requestAnimationFrame(tick);
+  };
+  handle.raf = requestAnimationFrame(tick);
+  w.__icicleFreeze = handle;
+}
+
+/**
+ * Arms an in-page freeze watcher for an arbitrary condition over `(ui, state)`. As soon as
+ * the condition becomes truthy the helper sets sim speed 0 from inside the page, removing
+ * the CDP round-trip race that otherwise lets short phases (2.2 s collapse, 1.5 s boss
+ * intro, tutorial windows) advance or expire while the test reacts.
+ */
+export async function freezeWhen(page: Page, expression: string): Promise<void> {
+  await page.evaluate(installFreezeWatcherInPage, expression);
+}
+
+/** Arms an in-page freeze watcher for the next time `phase` becomes active. */
+export async function freezeOnPhase(page: Page, phase: string): Promise<void> {
+  await freezeWhen(page, `state !== null && state.phase === ${JSON.stringify(phase)}`);
+}
+
+/** Stops/cancels the in-page freeze watcher (if any) without changing the sim speed. */
+export async function clearFreezeWatcher(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const w = window as unknown as { __icicleFreeze?: { stop: () => void } };
+    w.__icicleFreeze?.stop();
+    w.__icicleFreeze = undefined;
+  });
 }
 
 export async function killBoss(page: Page): Promise<void> {
@@ -234,20 +326,40 @@ export async function addItem(page: Page, itemId: ItemId, penguinIndex = 0): Pro
 /**
  * Fast-forwards through all three legs (teleport to door → enter interior →
  * teleport to exit → collapse → skipCollapse) until the boss phase is active.
+ * Every collapse is frozen in-page the moment it starts (no round-trip race).
+ * With `freezeBoss` the boss intro is frozen on arrival too (speed is 0 on return;
+ * call setSpeed(page, 1) to let the intro play out).
  */
-export async function fastForwardToBoss(page: Page): Promise<void> {
+export async function fastForwardToBoss(
+  page: Page,
+  options: { freezeBoss?: boolean } = {},
+): Promise<void> {
   await waitForUi(page, "ui.phase === 'field' && ui.leg === 1");
   for (let leg = 1; leg <= 3; leg++) {
     await teleportToDoor(page);
     await waitForUi(page, `ui.phase === 'igloo_interior' && ui.leg === ${leg}`);
+    await freezeWhen(page, `state !== null && state.phase === 'collapse' && state.leg === ${leg}`);
     await teleportToExit(page);
-    await waitForUi(page, `ui.phase === 'collapse' && ui.leg === ${leg}`);
+    await waitForUi(
+      page,
+      `ui.phase === 'collapse' && ui.leg === ${leg} && ui.speed === 0`,
+      null,
+      12000,
+    );
+    if (leg === 3 && options.freezeBoss) {
+      // Arm the boss watcher in place of the spent collapse watcher, then skip the collapse.
+      await freezeOnPhase(page, "boss");
+    }
     await skipCollapse(page);
     await waitForUi(
       page,
       leg < 3
         ? `ui.phase === 'field' && ui.leg === ${leg + 1}`
-        : "ui.phase === 'boss' && ui.bossHp === 600",
+        : options.freezeBoss
+          ? "ui.phase === 'boss' && ui.speed === 0 && ui.bossHp === 600"
+          : "ui.phase === 'boss' && ui.bossHp === 600",
+      null,
+      12000,
     );
   }
 }
@@ -463,7 +575,7 @@ export async function waitForUi<T = boolean>(
   page: Page,
   expression: string,
   arg: unknown = null,
-  timeout = 8000,
+  timeout = 12000,
 ): Promise<T | null> {
   return pollDebug<T>(page, "waitForUi", expression, arg, timeout);
 }
@@ -655,8 +767,13 @@ async function gameCanvasPainted(page: Page): Promise<boolean | null> {
  * Waits until the game canvas has actually painted a frame and retries if the capture
  * came out as an empty WebGL frame (textures still loading / buffer cleared between
  * compositor frames) — a blank full-viewport game capture compresses to a few KB.
+ *
+ * Review evidence is not collected on CI: PNG encoding + painted-canvas retries are pure
+ * overhead/flake surface under the software renderer, so CI skips it entirely (override
+ * with ICICLE_SHOTS_IN_CI=1). No product assertion depends on a capture.
  */
-export async function capture(page: Page, name: string): Promise<string> {
+export async function capture(page: Page, name: string): Promise<string | null> {
+  if (process.env.CI && process.env.ICICLE_SHOTS_IN_CI !== "1") return null;
   fs.mkdirSync(SHOTS_DIR, { recursive: true });
   const file = path.join(SHOTS_DIR, `e2e-${name}.png`);
   let size = 0;

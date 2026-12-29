@@ -14,11 +14,13 @@ const localGpuArgs =
 
 export default defineConfig({
   testDir: "./e2e",
-  timeout: 45_000,
-  expect: { timeout: 10_000 },
+  // GitHub Actions' software-rendered runners are much slower than a local machine, so
+  // CI gets generous per-test / per-expect headroom (the tests themselves are deterministic;
+  // this only absorbs slow CDP round-trips and frame times). Locally we stay strict.
+  timeout: process.env.CI ? 90_000 : 45_000,
+  expect: { timeout: process.env.CI ? 15_000 : 10_000 },
   // The Pixi/WebGL game page is render-heavy. CI runners have no GPU (SwiftShader), so
-  // run E2E serially there to keep every test comfortably inside the 45 s timeout;
-  // locally (hardware GPU) a few workers in parallel is plenty.
+  // run E2E serially there (memory + fairness); locally a few workers in parallel is plenty.
   workers: process.env.CI ? 1 : 4,
   fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
@@ -49,7 +51,10 @@ export default defineConfig({
   webServer: {
     command: `pnpm exec vp preview --host ${HOST} --port ${PORT} --strictPort`,
     url: `http://${HOST}:${PORT}/`,
-    reuseExistingServer: !process.env.CI,
+    // CI always starts its own preview after the build step. `E2E_REUSE_SERVER=1` is a
+    // local-only escape hatch so a CI-mode test run (CI=true) can still reuse an already
+    // running dev preview server on the same port.
+    reuseExistingServer: process.env.E2E_REUSE_SERVER === "1" || !process.env.CI,
     timeout: 120_000,
   },
 });

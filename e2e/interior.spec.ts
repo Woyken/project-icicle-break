@@ -3,6 +3,8 @@ import type { ItemId, Slot } from "../src/sim/types";
 import {
   addItem,
   expect,
+  freezeOnPhase,
+  freezeWhen,
   getUi,
   interior,
   openApp,
@@ -316,15 +318,19 @@ test.describe("igloo interior: offers, item card, chest, swap, exit (desktop)", 
     await expect(card.locator(".item-compare")).toContainText(`Swap: replaces ${firstMeta.name}`);
 
     // --- Exit: single penguin stepping onto the exit zone fires the exit immediately.
+    // The collapse watcher freezes the sim in-page the instant the exit fires, so the 2.2 s
+    // collapse animation can never run out (or lose its banner) during slow round-trips.
     const leg1Igloo = await page.evaluate(() => {
       const run = window.__ICICLE__.getState();
       if (!run) throw new Error("missing run state");
       return { x: run.layout.igloo.x, y: run.layout.igloo.y };
     });
+    await freezeOnPhase(page, "collapse");
     await placePenguin(page, 0, room.exit.x + room.exit.w / 2, room.exit.y + room.exit.h / 2);
-    await waitForUi(page, "ui.phase === 'collapse' && state.collapseNext === 'field'");
-    // Freeze the collapse animation so the banner can be asserted at any render speed.
-    await setSpeed(page, 0);
+    await waitForUi(
+      page,
+      "ui.phase === 'collapse' && state.collapseNext === 'field' && ui.speed === 0",
+    );
     const banner = page.getByTestId("transition-banner");
     await expect(banner).toBeVisible();
     await expect(banner).toHaveAttribute("data-tone", "collapse");
@@ -338,13 +344,15 @@ test.describe("igloo interior: offers, item card, chest, swap, exit (desktop)", 
     await waitForCanvasPainted(page);
 
     // --- skipCollapse → field leg 2, gear preserved, heat refilled.
-    await setSpeed(page, 1);
+    // Let leg 2 start frozen so the 5 s tutorial window cannot expire during the assertions.
+    await freezeWhen(page, "state !== null && state.phase === 'field' && state.leg === 2");
     await skipCollapse(page);
-    await waitForUi(page, "ui.phase === 'field' && ui.leg === 2");
+    await waitForUi(page, "ui.phase === 'field' && ui.leg === 2 && ui.speed === 0");
     // Leg 2 opens with the later-leg wind tutorial (5 s window, data-leg="2").
     const wind = page.getByTestId("wind-tutorial");
     await expect(wind).toBeVisible();
     await expect(wind).toHaveAttribute("data-leg", "2");
+    await setSpeed(page, 1);
     const ui2 = await getUi(page);
     expect(ui2.igloosReached).toBe(1);
     expect(ui2.leg).toBe(2);

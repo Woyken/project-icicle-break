@@ -1,5 +1,7 @@
 import {
   expect,
+  freezeOnPhase,
+  freezeWhen,
   getUi,
   hurtBoss,
   killBoss,
@@ -46,13 +48,20 @@ test.describe("full run via debug hooks (desktop)", () => {
         expect(offerCount).toBe(3);
       }
 
+      // Freeze the collapse the instant it starts (in-page watcher); on leg 3 also freeze the
+      // boss intro on arrival so the 1.5 s intro cannot expire while we react.
+      await freezeWhen(
+        page,
+        `state !== null && state.phase === 'collapse' && state.leg === ${leg}`,
+      );
       await teleportToExit(page);
       await waitForUi(
         page,
-        `ui.phase === 'collapse' && ui.leg === ${leg} && state.collapseNext === '${
+        `ui.phase === 'collapse' && ui.leg === ${leg} && ui.speed === 0 && state.collapseNext === '${
           leg === 3 ? "boss" : "field"
         }'`,
       );
+      if (leg === 3) await freezeOnPhase(page, "boss");
       await skipCollapse(page);
 
       if (leg < 3) {
@@ -63,16 +72,16 @@ test.describe("full run via debug hooks (desktop)", () => {
       } else {
         await waitForUi(
           page,
-          "ui.phase === 'boss' && ui.leg === 3 && ui.igloosReached === 3 && ui.bossHp === 600 && ui.bossMaxHp === 600",
+          "ui.phase === 'boss' && ui.speed === 0 && ui.leg === 3 && ui.igloosReached === 3 && ui.bossHp === 600 && ui.bossMaxHp === 600",
         );
       }
     }
 
     // --- Boss phase: 600 HP "Big Frost" with the inline intro hint in the boss bar.
-    // Freeze the sim during the 1.5 s intro so the 600/600 bar and intro hint can be
-    // asserted deterministically at any render speed (frames still render while frozen).
-    await setSpeed(page, 0);
+    // The in-page watcher froze the sim on the first boss frame (1.5 s intro, 600/600 HP),
+    // so the bar and intro hint can be asserted deterministically at any render speed.
     const uiBoss = await getUi(page);
+    expect(uiBoss.speed).toBe(0);
     expect(uiBoss.phase).toBe("boss");
     expect(uiBoss.bossHp).toBe(600);
     expect(uiBoss.bossMaxHp).toBe(600);
@@ -94,17 +103,20 @@ test.describe("full run via debug hooks (desktop)", () => {
     const transition = page.getByTestId("transition-banner");
     await expect(transition).toHaveCount(0);
 
-    // --- Intro is invulnerable + 1.5 s long; unfreeze and wait for the fight to start.
+    // --- Intro is invulnerable + 1.5 s long; unfreeze, wait for the fight to start, then
+    // freeze right at idle so the cleanup checks and the first hurtBoss cannot drift.
     await setSpeed(page, 1);
-    await waitForUi(page, "ui.bossState === 'idle' && ui.hud.boss?.intro === false", null, 6000);
+    await waitForUi(page, "ui.bossState === 'idle' && ui.hud.boss?.intro === false", null, 12000);
+    await setSpeed(page, 0);
     // Auto-attacks start chipping HP as soon as the intro ends; the full 600 was already
     // asserted above, so here we only require that the fight just began.
     expect((await getUi(page)).bossHp ?? 0).toBeGreaterThan(500);
     await expect(introHint).toHaveCount(0);
     await expect(transition).toHaveCount(0);
 
-    // --- First Blizzard Roar when crossing 66 % HP.
+    // --- First Blizzard Roar when crossing 66 % HP (hurt while frozen, then resume 1 tick).
     await hurtBoss(page, 210); // 600 → 390 (auto-attacks may have chipped a few HP first)
+    await setSpeed(page, 1);
     await waitForUi(
       page,
       "ui.bossState === 'roar' && ui.bossHp !== null && ui.bossHp <= 396 && ui.hud.banner?.tone === 'roar'",
@@ -112,6 +124,7 @@ test.describe("full run via debug hooks (desktop)", () => {
     const roarUi = await getUi(page);
     expect(roarUi.bossHp).not.toBeNull();
     expect(roarUi.bossHp ?? -1).toBeLessThanOrEqual(396);
+    expect(roarUi.bossHp ?? -1).toBeGreaterThan(300);
     expect(roarUi.hud.boss?.roaring).toBe(true);
 
     await expect(transition).toBeVisible();
@@ -141,25 +154,31 @@ test.describe("full run via debug hooks (desktop)", () => {
     expect(hpDom.ariaMax).toBe("600");
     expect(await page.evaluate(() => window.__ICICLE__.getState()?.boss?.state)).toBe("roar");
 
-    // Let the 5 s roar pass (4× sim speed) → banner + roar tag clear.
+    // Let the 5 s roar pass (4× sim speed) → banner + roar tag clear. The in-page watcher
+    // freezes the sim the moment the roar ends, so the cleanup checks and the 33 % HP read
+    // cannot drift while auto-attacks keep chipping.
+    await freezeWhen(
+      page,
+      "state !== null && state.boss !== null && state.boss.state !== 'roar' && state.boss.hp > 198",
+    );
     await setSpeed(page, 4);
     await waitForUi(
       page,
-      "ui.bossState !== 'roar' && state.boss !== null && state.boss.state !== 'roar' && ui.bossHp !== null && ui.bossHp > 198",
+      "ui.bossState !== 'roar' && ui.speed === 0 && ui.bossHp !== null && ui.bossHp > 198",
       null,
-      8000,
+      12000,
     );
-    await setSpeed(page, 1);
     await expect(transition).toHaveCount(0);
     await expect(bossBar).not.toHaveClass(/roaring/);
     await expect(bossBar.locator(".boss-roar-tag")).toHaveCount(0);
     await waitForUi(page, "ui.hud.boss?.roaring === false && ui.hud.banner === null");
 
-    // --- Second Blizzard Roar when crossing 33 % HP (aim for ~150 HP).
+    // --- Second Blizzard Roar when crossing 33 % HP (aim for ~150 HP, hurt while frozen).
     const hpBefore = (await getUi(page)).bossHp ?? 0;
     expect(hpBefore).toBeGreaterThan(198);
     expect(hpBefore).toBeLessThan(396);
     await hurtBoss(page, Math.max(1, hpBefore - 150));
+    await setSpeed(page, 1);
     await waitForUi(
       page,
       "ui.bossState === 'roar' && ui.bossHp !== null && ui.bossHp <= 198 && ui.hud.banner?.tone === 'roar'",
