@@ -17,8 +17,8 @@ export const MAX_ROOM_USERS = 6;
 export const DEFAULT_RELAY_URLS: readonly string[] = [
   "wss://relay.primal.net",
   "wss://nos.lol",
-  "wss://relay.nostr.net",
   "wss://relay.snort.social",
+  "wss://relay.ditto.pub",
   "wss://offchain.pub",
   "wss://relay.nostr.com",
   "wss://bucket.coracle.social",
@@ -166,7 +166,7 @@ export async function openRoom(
       appId: APP_ID,
       maxUsers: MAX_ROOM_USERS,
       identity: "local",
-      relayConfig: { urls: relayUrls, redundancy: relayUrls.length },
+      relayConfig: { urls: relayUrls, redundancy: relayUrls.length, warnOnRelayFailure: false },
     },
     roomId,
   );
