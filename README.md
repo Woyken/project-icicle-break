@@ -150,7 +150,7 @@ docs/         requirements, spec, implementation contracts, reviews
 
 ### Testing & CI/CD
 
-- **448 unit/component tests across 22 files** cover heat math, thaw/carry/frostbite, all 18
+- **453 unit/component tests across 22 files** cover heat math, thaw/carry/frostbite, all 18
   items and set bonuses, weapons + pierce + Flurry, enemy/boss AI, offers/chests/swap, exit
   timer, spawning, leg/room generation, audio mapping/payload budget, HUD models, input mapping,
   camera/boss/weather math, plus a legitimate no-cheat `step()` full-run bot to victory and full

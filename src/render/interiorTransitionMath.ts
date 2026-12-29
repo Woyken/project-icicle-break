@@ -33,12 +33,26 @@ export const ENTRY_MAX_ZOOM = 3.0;
 export const ENTRY_LOOK_OFFSET_X = -10;
 export const ENTRY_LOOK_OFFSET_Y = -26;
 
-export const EXIT_DURATION = 0.55;
-export const EXIT_ZOOM_END = 1.78;
-export const EXIT_CENTER_BIAS = 0.42;
-export const EXIT_PAN_UP = 26;
-export const EXIT_WASH_MAX = 0.92;
-export const EXIT_BLOOM_MAX = 0.75;
+/**
+ * Exit timeline (~0.82 s): the snapshot zoom toward the TOP exit mat is the star, with a
+ * smooth ease-in-out and no white flash. Snapshot stays fully opaque until 0.48 s, then
+ * crossfades over 0.32 s to the exterior collapse (whose camera settles from a slight push-in
+ * back to its normal pose). Wash is only a soft tint (≤ 0.20) and the bloom a restrained glow.
+ */
+export const EXIT_DURATION = 0.82;
+export const EXIT_ZOOM_DURATION = 0.54;
+export const EXIT_ZOOM_END = 1.7;
+export const EXIT_CENTER_BIAS = 0.3;
+export const EXIT_PAN_UP = 20;
+export const EXIT_FADE_START = 0.48;
+export const EXIT_FADE_DURATION = 0.32;
+export const EXIT_WASH_MAX = 0.2;
+export const EXIT_WASH_HALF_WINDOW = 0.34;
+export const EXIT_BLOOM_MAX = 0.42;
+export const EXIT_BLOOM_HALF_WINDOW = 0.3;
+export const EXIT_GLITTER_HALF_WINDOW = 0.26;
+export const EXIT_EXTERIOR_ZOOM_START = 1.14;
+export const EXIT_EXTERIOR_SETTLE_START = 0.28;
 
 export function easeOutCubic(t: number): number {
   const x = clamp(t, 0, 1);
@@ -159,28 +173,41 @@ export interface ExitSample {
   snapshotTowardCenter: number;
   /** Upward screen pan (px) of the zoom focus, toward the top exit / wall. */
   panUp: number;
+  /** Subtle soft tint over the crossfade (≤ 0.20 — never a white flash). */
   washAlpha: number;
+  /** Restrained additive glow centred on the exit point, peaking at the crossfade start. */
   bloomAlpha: number;
   glitter: number;
+  /** 0 → 1 ease of the underlying collapse camera settling from its slight push-in. */
+  exteriorSettle: number;
+  /** Multiplier applied to the normal collapse camera zoom (1.14 → 1.0, exactly 1 at done). */
+  exteriorZoom: number;
   done: boolean;
 }
 
 export function sampleExitTransition(elapsed: number): ExitSample {
-  const t = clamp(Math.max(0, elapsed), 0, EXIT_DURATION);
-  const zoomP = easeInCubic(clamp(t / 0.34, 0, 1));
-  const center = easeInOutCubic(clamp(t / 0.34, 0, 1));
-  const fade = easeInOutCubic(clamp((t - 0.24) / 0.22, 0, 1));
-  const washP = Math.sin(Math.PI * clamp(t / EXIT_DURATION, 0, 1));
+  const raw = Math.max(0, elapsed);
+  const t = clamp(raw, 0, EXIT_DURATION);
+  // Zoom: easeInOutCubic (gentle start, smooth finish), finishing before the fade completes.
+  const zoomE = easeInOutCubic(clamp(t / EXIT_ZOOM_DURATION, 0, 1));
+  const centerE = easeInOutCubic(clamp(t / EXIT_ZOOM_DURATION, 0, 1));
+  const fade = easeInOutCubic(clamp((t - EXIT_FADE_START) / EXIT_FADE_DURATION, 0, 1));
+  const sinceCross = Math.abs(t - EXIT_FADE_START);
+  const settle = easeInOutCubic(
+    clamp((t - EXIT_EXTERIOR_SETTLE_START) / (EXIT_DURATION - EXIT_EXTERIOR_SETTLE_START), 0, 1),
+  );
   return {
     snapshotAlpha: 1 - fade,
-    snapshotScale: 1 + (EXIT_ZOOM_END - 1) * zoomP,
-    snapshotTowardCenter: EXIT_CENTER_BIAS * center,
-    panUp: EXIT_PAN_UP * zoomP,
-    washAlpha: EXIT_WASH_MAX * Math.pow(Math.max(0, washP), 0.9),
+    snapshotScale: 1 + (EXIT_ZOOM_END - 1) * zoomE,
+    snapshotTowardCenter: EXIT_CENTER_BIAS * centerE,
+    panUp: EXIT_PAN_UP * centerE,
+    washAlpha: EXIT_WASH_MAX * clamp(1 - sinceCross / EXIT_WASH_HALF_WINDOW, 0, 1),
     bloomAlpha:
-      EXIT_BLOOM_MAX * Math.pow(clamp(1 - Math.abs(t - 0.3) / (EXIT_DURATION - 0.3), 0, 1), 1.5),
-    glitter: clamp(1 - Math.abs(t - 0.3) / 0.24, 0, 1),
-    done: Math.max(0, elapsed) >= EXIT_DURATION,
+      EXIT_BLOOM_MAX * Math.pow(clamp(1 - sinceCross / EXIT_BLOOM_HALF_WINDOW, 0, 1), 1.6),
+    glitter: clamp(1 - sinceCross / EXIT_GLITTER_HALF_WINDOW, 0, 1),
+    exteriorSettle: settle,
+    exteriorZoom: 1 + (EXIT_EXTERIOR_ZOOM_START - 1) * (1 - settle),
+    done: raw >= EXIT_DURATION,
   };
 }
 

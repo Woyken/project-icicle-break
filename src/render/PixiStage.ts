@@ -4699,8 +4699,11 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     }
   }
 
-  /** Advances/renders the exit overlay over the exterior collapse scene. */
-  function updateExitOverlay(sc: SceneObjects, tt: StageTransition): void {
+  /**
+   * Advances/renders the exit overlay over the exterior collapse scene. Returns the zoom
+   * multiplier for the underlying collapse camera (slight push-in settling to 1.0).
+   */
+  function updateExitOverlay(sc: SceneObjects, tt: StageTransition): number {
     const sample = sampleExitTransition(tt.elapsed);
     sc.transitionLayer.visible = true;
     sc.snapSprite.visible = tt.hasSnapshot && sample.snapshotAlpha > 0.01;
@@ -4713,22 +4716,25 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     // Focus drifts toward the TOP exit mat and slightly up while zooming out of the room.
     const fx = lerp(tt.focusX, cx, sample.snapshotTowardCenter);
     const fy = lerp(tt.focusY - sample.panUp, cy, sample.snapshotTowardCenter);
+    // Subtle soft tint only around the crossfade (≤ 0.20) — never a white flash.
     sc.washSprite.visible = sample.washAlpha > 0.004;
     if (sc.washSprite.visible) {
       sc.washSprite.position.set(cx, cy);
       sc.washSprite.scale.set((paneW / 4) * 1.03, (paneH / 4) * 1.03);
       sc.washSprite.tint = 0xeef4ff;
-      sc.washSprite.alpha = clamp(sample.washAlpha, 0, 1);
+      sc.washSprite.alpha = clamp(sample.washAlpha, 0, 0.22);
     }
+    // Restrained warm-ice bloom centred on the exit point, peaking at the crossfade start.
     sc.bloomSprite.visible = sample.bloomAlpha > 0.004;
     if (sc.bloomSprite.visible) {
       sc.bloomSprite.position.set(fx, fy);
-      sc.bloomSprite.scale.set((paneW / 128) * 2.3, (paneH / 128) * 2.0);
+      sc.bloomSprite.scale.set((paneW / 128) * 1.35, (paneH / 128) * 1.3);
       sc.bloomSprite.tint = 0xfff0d4;
-      sc.bloomSprite.alpha = clamp(sample.bloomAlpha * 0.8, 0, 0.85);
+      sc.bloomSprite.alpha = clamp(sample.bloomAlpha, 0, 0.45);
     }
     applyGlitter(sc, sample.glitter, fx, fy, true);
     if (sample.done) endTransition(sc);
+    return sample.exteriorZoom;
   }
 
   // -------------------------------------------------------------------------
@@ -4830,19 +4836,26 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       lastPhase = state.phase;
     }
     const desired = desiredCamera(state, frame.localIds, paneW, paneH);
+    let exitZoomFactor = 1;
     if (transition) {
       transition.elapsed += dt;
       if (transition.kind === "enter") {
         // Sets cameraState each frame; on completion cameraState is already the room fit pose.
         showEnterOverlay(sc, transition);
       } else {
-        updateExitOverlay(sc, transition);
+        exitZoomFactor = updateExitOverlay(sc, transition);
         cameraState = smoothCamera(cameraState, desired, dt);
       }
     } else {
       cameraState = smoothCamera(cameraState, desired, dt);
     }
-    const cam: CameraPose = cameraState ?? desired;
+    const baseCam: CameraPose = cameraState ?? desired;
+    // While the exit crossfade reveals the collapse, the exterior camera eases from a slight
+    // push-in (×1.14) back to its exact normal pose (factor 1 at completion → no snap).
+    const cam: CameraPose =
+      exitZoomFactor !== 1
+        ? { x: baseCam.x, y: baseCam.y, zoom: baseCam.zoom * exitZoomFactor }
+        : baseCam;
 
     // Weather inputs. On field legs the wind blows from the igloo toward the local players
     // (walking into the wind leads to the next igloo). Walking toward the igloo calms the

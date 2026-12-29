@@ -5,8 +5,16 @@ import {
   ENTER_DURATION,
   ENTER_GLITTER_WINDOW,
   ENTER_REVEAL_DURATION,
+  EXIT_BLOOM_MAX,
+  EXIT_CENTER_BIAS,
   EXIT_DURATION,
+  EXIT_EXTERIOR_SETTLE_START,
+  EXIT_EXTERIOR_ZOOM_START,
+  EXIT_FADE_DURATION,
+  EXIT_FADE_START,
   EXIT_PAN_UP,
+  EXIT_WASH_MAX,
+  EXIT_ZOOM_DURATION,
   EXIT_ZOOM_END,
   easeInCubic,
   easeInOutCubic,
@@ -187,20 +195,49 @@ describe("enter transition timeline", () => {
   });
 });
 
-describe("exit transition timeline", () => {
-  it("duration is in the requested 0.45–0.6 s range and ends clean", () => {
-    expect(EXIT_DURATION).toBeGreaterThanOrEqual(0.45);
-    expect(EXIT_DURATION).toBeLessThanOrEqual(0.6);
+describe("exit transition timeline (reworked: visible zoom, no white flash)", () => {
+  it("duration is ~0.80–0.85 s and everything ends clean before done", () => {
+    expect(EXIT_DURATION).toBeGreaterThanOrEqual(0.78);
+    expect(EXIT_DURATION).toBeLessThanOrEqual(0.86);
+    expect(EXIT_DURATION).toBeGreaterThanOrEqual(0.8);
+    expect(EXIT_DURATION).toBeLessThanOrEqual(0.85);
     const end = sampleExitTransition(EXIT_DURATION);
     expect(end.snapshotAlpha).toBe(0);
     expect(end.washAlpha).toBeCloseTo(0, 6);
     expect(end.bloomAlpha).toBe(0);
     expect(end.glitter).toBe(0);
+    expect(end.exteriorSettle).toBe(1);
+    expect(end.exteriorZoom).toBeCloseTo(1, 9);
     expect(end.done).toBe(true);
     expect(sampleExitTransition(EXIT_DURATION + 1).done).toBe(true);
+    // fade completes before the transition ends (no pop when overlays are disposed)
+    expect(EXIT_FADE_START + EXIT_FADE_DURATION).toBeLessThan(EXIT_DURATION);
+    expect(sampleExitTransition(EXIT_FADE_START + EXIT_FADE_DURATION).snapshotAlpha).toBeCloseTo(
+      0,
+      6,
+    );
   });
 
-  it("starts as an exact copy of the previous frame (scale 1, alpha 1, no wash)", () => {
+  it("timeline constants stay within the requested bounds", () => {
+    expect(EXIT_ZOOM_END).toBeGreaterThanOrEqual(1.65);
+    expect(EXIT_ZOOM_END).toBeLessThanOrEqual(1.75);
+    expect(EXIT_ZOOM_DURATION).toBeGreaterThanOrEqual(0.5);
+    expect(EXIT_ZOOM_DURATION).toBeLessThanOrEqual(0.54);
+    expect(EXIT_FADE_START).toBeGreaterThanOrEqual(0.46);
+    expect(EXIT_FADE_START).toBeLessThanOrEqual(0.5);
+    expect(EXIT_FADE_DURATION).toBeGreaterThanOrEqual(0.3);
+    expect(EXIT_FADE_DURATION).toBeLessThanOrEqual(0.34);
+    expect(EXIT_CENTER_BIAS).toBeGreaterThanOrEqual(0.25);
+    expect(EXIT_CENTER_BIAS).toBeLessThanOrEqual(0.35);
+    expect(EXIT_PAN_UP).toBeGreaterThanOrEqual(16);
+    expect(EXIT_PAN_UP).toBeLessThanOrEqual(24);
+    expect(EXIT_WASH_MAX).toBeLessThanOrEqual(0.25);
+    expect(EXIT_BLOOM_MAX).toBeLessThanOrEqual(0.45);
+    expect(EXIT_EXTERIOR_ZOOM_START).toBeGreaterThanOrEqual(1.12);
+    expect(EXIT_EXTERIOR_ZOOM_START).toBeLessThanOrEqual(1.18);
+  });
+
+  it("starts as an exact copy of the previous frame (scale 1, alpha 1, no wash/bloom)", () => {
     const s = sampleExitTransition(0);
     expect(s.snapshotAlpha).toBe(1);
     expect(s.snapshotScale).toBe(1);
@@ -208,13 +245,33 @@ describe("exit transition timeline", () => {
     expect(s.panUp).toBe(0);
     expect(s.washAlpha).toBe(0);
     expect(s.bloomAlpha).toBe(0);
+    expect(s.glitter).toBe(0);
+    expect(s.exteriorZoom).toBeCloseTo(EXIT_EXTERIOR_ZOOM_START, 9);
     expect(s.done).toBe(false);
   });
 
-  it("zooms up to 1.78 toward the top exit (pan upward), blooms then fades to the exterior", () => {
+  it("snapshot stays fully opaque (alpha 1) through at least 0.45 s, then crossfades over ~0.32 s", () => {
+    for (const t of [0, 0.1, 0.2, 0.3, 0.4, 0.45, EXIT_FADE_START]) {
+      expect(sampleExitTransition(t).snapshotAlpha).toBe(1);
+    }
+    // mid-fade is partial and monotonic (easeInOutCubic)
+    expect(sampleExitTransition(0.6).snapshotAlpha).toBeGreaterThan(0.2);
+    expect(sampleExitTransition(0.6).snapshotAlpha).toBeLessThan(0.8);
+    expect(sampleExitTransition(0.55).snapshotAlpha).toBeGreaterThan(
+      sampleExitTransition(0.6).snapshotAlpha,
+    );
+    expect(sampleExitTransition(0.72).snapshotAlpha).toBeGreaterThan(0);
+    expect(sampleExitTransition(0.72).snapshotAlpha).toBeLessThan(0.3);
+    expect(sampleExitTransition(EXIT_DURATION - 0.005).snapshotAlpha).toBeLessThan(0.02);
+  });
+
+  it("zoom toward the top exit is the star: easeInOutCubic 1 → 1.70 over 0.54 s", () => {
+    expect(EXIT_ZOOM_DURATION).toBeGreaterThanOrEqual(0.5);
+    expect(EXIT_ZOOM_DURATION).toBeLessThanOrEqual(0.54);
     let prevScale = 0;
     let prevPan = 0;
     let prevCenter = 0;
+    let prevAlpha = 1;
     for (let t = 0; t <= EXIT_DURATION; t += 0.01) {
       const s = sampleExitTransition(t);
       expect(s.snapshotScale).toBeGreaterThanOrEqual(prevScale - 1e-9);
@@ -222,31 +279,110 @@ describe("exit transition timeline", () => {
       expect(s.panUp).toBeGreaterThanOrEqual(prevPan - 1e-9);
       expect(s.panUp).toBeLessThanOrEqual(EXIT_PAN_UP + 1e-9);
       expect(s.snapshotTowardCenter).toBeGreaterThanOrEqual(prevCenter - 1e-9);
-      expect(s.snapshotAlpha).toBeGreaterThanOrEqual(0);
-      expect(s.snapshotAlpha).toBeLessThanOrEqual(1);
+      expect(s.snapshotAlpha).toBeLessThanOrEqual(prevAlpha + 1e-9);
       prevScale = s.snapshotScale;
       prevPan = s.panUp;
       prevCenter = s.snapshotTowardCenter;
+      prevAlpha = s.snapshotAlpha;
     }
-    const atZoomEnd = sampleExitTransition(0.34);
-    expect(atZoomEnd.snapshotScale).toBeCloseTo(EXIT_ZOOM_END, 6);
-    expect(atZoomEnd.panUp).toBeCloseTo(EXIT_PAN_UP, 6);
-    // the snapshot holds full opacity until 0.24 s, then fades as the wash takes over
-    expect(sampleExitTransition(0.24).snapshotAlpha).toBe(1);
-    expect(atZoomEnd.snapshotAlpha).toBeGreaterThan(0.3);
-    expect(atZoomEnd.snapshotAlpha).toBeLessThan(1);
-    // wash peaks around the cut then fades out
-    const washPeak = sampleExitTransition(EXIT_DURATION / 2);
-    expect(washPeak.washAlpha).toBeGreaterThan(0.85);
-    expect(sampleExitTransition(0.1).washAlpha).toBeLessThan(0.6);
-    expect(sampleExitTransition(EXIT_DURATION - 0.05).washAlpha).toBeLessThan(0.32);
-    expect(sampleExitTransition(EXIT_DURATION - 0.01).washAlpha).toBeLessThan(0.08);
-    // snapshot starts fading after 0.24 s and is gone by 0.46 s
-    expect(sampleExitTransition(0.2).snapshotAlpha).toBe(1);
-    expect(sampleExitTransition(0.46).snapshotAlpha).toBeCloseTo(0, 6);
-    // bloom/glitter peak around 0.3 s
-    expect(sampleExitTransition(0.3).glitter).toBe(1);
-    expect(sampleExitTransition(0.3).bloomAlpha).toBeGreaterThan(0.7);
+    // gentle start (ease-in): almost no movement in the first 0.05 s
+    const early = sampleExitTransition(0.05);
+    expect(early.snapshotScale).toBeLessThan(1.01);
+    expect(early.panUp).toBeLessThan(0.5);
+    // meaningful progress by 0.25 s: 25–60% of the zoom journey (old easeInCubic was ~10%)
+    const mid = sampleExitTransition(0.25);
+    const progress = (mid.snapshotScale - 1) / (EXIT_ZOOM_END - 1);
+    expect(progress).toBeGreaterThanOrEqual(0.25);
+    expect(progress).toBeLessThanOrEqual(0.6);
+    expect(progress).toBeCloseTo(easeInOutCubic(0.25 / EXIT_ZOOM_DURATION), 6);
+    // simultaneous pan upward and drift toward centre
+    expect(mid.panUp).toBeGreaterThan(3);
+    expect(mid.snapshotTowardCenter).toBeGreaterThan(0.05);
+    // zoom finishes at EXIT_ZOOM_DURATION while the snapshot is still fully opaque
+    const zoomDone = sampleExitTransition(EXIT_ZOOM_DURATION);
+    expect(zoomDone.snapshotScale).toBeCloseTo(EXIT_ZOOM_END, 6);
+    expect(zoomDone.panUp).toBeCloseTo(EXIT_PAN_UP, 6);
+    expect(zoomDone.snapshotTowardCenter).toBeCloseTo(EXIT_CENTER_BIAS, 6);
+    // the fade has only just begun by zoom end, so the snapshot is still ~opaque (≥ 0.95)
+    expect(zoomDone.snapshotAlpha).toBeGreaterThanOrEqual(0.95);
+    // smooth finish: no scale overshoot after zoom end
+    expect(sampleExitTransition(EXIT_ZOOM_DURATION + 0.1).snapshotScale).toBeCloseTo(
+      EXIT_ZOOM_END,
+      9,
+    );
+  });
+
+  it("kills the white flash: wash stays ≤ 0.20 and peaks only around the crossfade", () => {
+    let maxWash = 0;
+    let maxWashT = 0;
+    for (let t = 0; t <= EXIT_DURATION; t += 0.01) {
+      const w = sampleExitTransition(t).washAlpha;
+      if (w > maxWash) {
+        maxWash = w;
+        maxWashT = t;
+      }
+      expect(w).toBeLessThanOrEqual(EXIT_WASH_MAX + 1e-9);
+      expect(w).toBeLessThanOrEqual(0.25);
+    }
+    expect(maxWash).toBeGreaterThan(0.1);
+    expect(maxWashT).toBeGreaterThan(0.4);
+    expect(maxWashT).toBeLessThan(0.58);
+    expect(sampleExitTransition(0).washAlpha).toBe(0);
+    expect(sampleExitTransition(0.1).washAlpha).toBe(0);
+    expect(sampleExitTransition(0.14).washAlpha).toBeCloseTo(0, 6);
+    expect(sampleExitTransition(0.3).washAlpha).toBeLessThan(0.11);
+    expect(sampleExitTransition(EXIT_DURATION).washAlpha).toBeCloseTo(0, 6);
+  });
+
+  it("bloom & glitter are restrained, start at 0 and peak at the crossfade start (≈0.48 s)", () => {
+    let maxBloom = 0;
+    let maxBloomT = 0;
+    for (let t = 0; t <= EXIT_DURATION; t += 0.01) {
+      const s = sampleExitTransition(t);
+      expect(s.bloomAlpha).toBeLessThanOrEqual(EXIT_BLOOM_MAX + 1e-9);
+      expect(s.bloomAlpha).toBeLessThanOrEqual(0.45);
+      if (s.bloomAlpha > maxBloom) {
+        maxBloom = s.bloomAlpha;
+        maxBloomT = t;
+      }
+    }
+    expect(maxBloom).toBeGreaterThan(0.3);
+    expect(maxBloomT).toBeGreaterThan(0.44);
+    expect(maxBloomT).toBeLessThan(0.52);
+    for (const t of [0, 0.05, 0.1, 0.15]) {
+      expect(sampleExitTransition(t).bloomAlpha).toBe(0);
+      expect(sampleExitTransition(t).glitter).toBe(0);
+    }
+    const atCross = sampleExitTransition(EXIT_FADE_START);
+    expect(atCross.bloomAlpha).toBeCloseTo(EXIT_BLOOM_MAX, 6);
+    expect(atCross.glitter).toBe(1);
+    expect(sampleExitTransition(0.78).bloomAlpha).toBe(0);
+    expect(sampleExitTransition(EXIT_DURATION).glitter).toBe(0);
+  });
+
+  it("underlying collapse camera settles from ×1.14 back to the exact normal pose", () => {
+    let prevSettle = 0;
+    let prevZoom = EXIT_EXTERIOR_ZOOM_START;
+    for (let t = 0; t <= EXIT_DURATION; t += 0.01) {
+      const s = sampleExitTransition(t);
+      expect(s.exteriorSettle).toBeGreaterThanOrEqual(prevSettle - 1e-9);
+      expect(s.exteriorSettle).toBeLessThanOrEqual(1);
+      expect(s.exteriorZoom).toBeLessThanOrEqual(prevZoom + 1e-9);
+      expect(s.exteriorZoom).toBeGreaterThanOrEqual(1);
+      prevSettle = s.exteriorSettle;
+      prevZoom = s.exteriorZoom;
+    }
+    expect(sampleExitTransition(0).exteriorZoom).toBeCloseTo(EXIT_EXTERIOR_ZOOM_START, 9);
+    expect(sampleExitTransition(EXIT_EXTERIOR_SETTLE_START).exteriorZoom).toBeCloseTo(
+      EXIT_EXTERIOR_ZOOM_START,
+      9,
+    );
+    expect(sampleExitTransition(EXIT_DURATION).exteriorZoom).toBeCloseTo(1, 9);
+    expect(sampleExitTransition(EXIT_DURATION + 2).exteriorZoom).toBe(1);
+    // mid-settle is strictly between the pushed-in start and 1.0
+    const mid = sampleExitTransition(0.6);
+    expect(mid.exteriorZoom).toBeGreaterThan(1);
+    expect(mid.exteriorZoom).toBeLessThan(EXIT_EXTERIOR_ZOOM_START);
   });
 });
 

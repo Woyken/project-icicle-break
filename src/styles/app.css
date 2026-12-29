@@ -2105,10 +2105,27 @@ kbd {
   color: var(--text-muted);
 }
 
+/* Collapse: the banner element and its text are mounted immediately (so DOM
+   presence / text assertions hold right away), but its entrance waits ~0.4 s
+   with fill-mode both (opacity 0 -> 1 over 260 ms), fading in as the renderer's
+   ~0.82 s exit transition reveals the exterior instead of popping over the
+   interior zoom. Only this tone is delayed; roar keeps the plain banner-in. */
 .transition-banner.tone-collapse {
   box-shadow:
     0 0 0 2px rgba(185, 212, 255, 0.5),
     0 10px 26px -12px rgba(0, 0, 0, 0.85);
+  animation: collapse-banner-in 260ms ease-out 400ms both;
+}
+
+@keyframes collapse-banner-in {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
 }
 
 .transition-banner.tone-collapse .transition-title {
@@ -2116,19 +2133,28 @@ kbd {
   animation: wind-shake 0.5s steps(2, end) infinite;
 }
 
+/* The celebration only changes colours/glow on the banner itself, so the
+   celebrate -> next-leg hand-over at 1.5 s never touches the banner's
+   animation list and cannot restart the delayed entrance. The party popper
+   gets its own little bounce after the card has faded in. */
 .transition-banner.tone-collapse.celebrate {
   box-shadow:
     0 0 0 2px var(--glow),
     0 0 40px -8px rgba(255, 224, 138, 0.65),
     0 10px 26px -12px rgba(0, 0, 0, 0.85);
-  animation:
-    banner-in 200ms steps(3, end) both,
-    celebrate-pop 0.5s steps(3, end) 200ms 1;
 }
 
-@keyframes celebrate-pop {
-  50% {
-    transform: translateX(-50%) translateY(-3px) scale(1.03);
+.transition-banner.celebrate .transition-icon {
+  display: inline-block;
+  animation: celebrate-bounce 0.5s steps(3, end) 700ms 1;
+}
+
+@keyframes celebrate-bounce {
+  40% {
+    transform: translateY(-4px) scale(1.22);
+  }
+  70% {
+    transform: translateY(1px) scale(0.94);
   }
 }
 
@@ -3478,6 +3504,7 @@ kbd {
   .exit-banner,
   .transition-banner,
   .transition-banner .transition-title,
+  .transition-banner.celebrate .transition-icon,
   .item-pick,
   .boss-roar-tag,
   .item-card,

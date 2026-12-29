@@ -816,7 +816,8 @@ export async function settleTransition(
   kind: "enter" | "exit" = "enter",
 ): Promise<void> {
   if (kind === "exit") {
-    await waitFrames(page, 13, 650);
+    // Exit is a 0.82 s real-time zoom + crossfade; allow the full dissolve before captures.
+    await waitFrames(page, 22, 1050);
   } else {
     await waitFrames(page, 26, 1350);
   }
