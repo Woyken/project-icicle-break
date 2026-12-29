@@ -14,15 +14,20 @@
   "dependencies": {
     "@solidjs/web": "^2.0.6",
     "pixi.js": "^8.24.0",
-    "solid-js": "^2.0.6"
+    "qrcode": "1.5.4",
+    "solid-js": "^2.0.6",
+    "trystero": "0.27.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",
     "@solidjs/vite-plugin": "^3.0.1",
     "@types/node": "^26.6.12",
+    "@types/qrcode": "1.5.6",
+    "@types/ws": "^8.18.2",
     "typescript": "~7.1.2",
     "vite": "catalog:",
-    "vite-plus": "catalog:"
+    "vite-plus": "catalog:",
+    "ws": "8.23.4"
   },
   "devEngines": {
     "packageManager": {

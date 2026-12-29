@@ -32,7 +32,23 @@
   --card-line: rgba(142, 166, 220, 0.22);
   --card-line-strong: rgba(142, 166, 220, 0.42);
 
-  --font-body: system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  /* Pixel UI kit */
+  --ink: #060a1c;
+  --panel: #111a3f;
+  --panel-2: #172253;
+  --panel-3: #1f2d68;
+  --pixel-line: rgba(199, 214, 245, 0.22);
+  --pixel-shadow:
+    0 0 0 2px rgba(199, 214, 245, 0.2), 0 7px 0 rgba(6, 10, 28, 0.55),
+    0 22px 46px -22px rgba(0, 0, 0, 0.9);
+
+  --font-body: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Roboto, Arial, sans-serif;
+  --font-display:
+    "Cascadia Mono", "Cascadia Code", ui-monospace, "SFMono-Regular", "Segoe UI Mono", Consolas,
+    "Liberation Mono", monospace;
   --font-mono:
     ui-monospace, "Cascadia Code", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+
+  --hud-top: max(12px, env(safe-area-inset-top));
+  --hud-bottom: clamp(12px, 2.6vh, 26px);
 }
