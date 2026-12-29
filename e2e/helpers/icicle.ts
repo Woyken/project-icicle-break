@@ -283,6 +283,8 @@ export interface PenguinSnapshot {
   heat: number;
   maxHeat: number;
   state: string;
+  facingX: number;
+  facingY: number;
   equipped: Equipment;
   frostbite: boolean;
 }
@@ -299,6 +301,8 @@ export async function penguins(page: Page): Promise<PenguinSnapshot[]> {
       heat: p.heat,
       maxHeat: p.maxHeat,
       state: p.state,
+      facingX: p.facingX,
+      facingY: p.facingY,
       equipped: { ...p.equipped },
       frostbite: p.frostbite,
     }));
@@ -327,6 +331,10 @@ export interface InteriorSnapshot {
     opened: boolean;
     kind: string;
   }>;
+  width: number;
+  height: number;
+  entry: { x: number; y: number; radius: number };
+  entrySpots: Record<string, { x: number; y: number }>;
   exit: { x: number; y: number; w: number; h: number };
   exitTimer: number;
   exitRunning: boolean;
@@ -351,6 +359,13 @@ export async function interior(page: Page): Promise<InteriorSnapshot> {
         chestId: item.chestId,
       })),
       chests: state.chests.map((chest) => ({ ...chest })),
+      width: room.width,
+      height: room.height,
+      entry: { ...room.entry },
+      entrySpots: JSON.parse(JSON.stringify(room.entrySpots)) as Record<
+        string,
+        { x: number; y: number }
+      >,
       exit: { ...room.exit },
       exitTimer: room.exitTimer,
       exitRunning: room.exitRunning,
@@ -670,4 +685,40 @@ export async function capture(page: Page, name: string): Promise<string> {
 /** Waits for a few animation frames so the canvas + HUD reflect the latest sim state. */
 export async function settleFrames(page: Page, frames = 3): Promise<void> {
   await waitFrames(page, frames);
+}
+
+/**
+ * Waits for the renderer's phase transition to finish. The smooth igloo transitions run
+ * in real time (field→interior "enter" = 1.2 s, interior→collapse "exit" = 0.55 s) and
+ * advance by the frame dt clamped to 0.05 s, independent of sim speed/pause. Requiring
+ * enough animation frames guarantees completion on slow software-rendered CI frames;
+ * the minimum wall time covers 60 fps hardware runs.
+ */
+export async function settleTransition(
+  page: Page,
+  kind: "enter" | "exit" = "enter",
+): Promise<void> {
+  if (kind === "exit") {
+    await waitFrames(page, 13, 650);
+  } else {
+    await waitFrames(page, 26, 1350);
+  }
+}
+
+/** True while the Pixi canvas holds a painted (non-uniform) frame; null if no game canvas. */
+export async function isGameCanvasPainted(page: Page): Promise<boolean | null> {
+  return gameCanvasPainted(page);
+}
+
+/** Polls until the game canvas shows a painted frame (e.g. after a phase transition). */
+export async function waitForCanvasPainted(page: Page, timeoutMs = 6000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const painted = await gameCanvasPainted(page);
+    if (painted === true || painted === null) return;
+    if (Date.now() > deadline) {
+      throw new Error("waitForCanvasPainted: game canvas stayed blank/uniform");
+    }
+    await waitFrames(page, 2);
+  }
 }

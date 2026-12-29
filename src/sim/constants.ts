@@ -112,7 +112,10 @@ export const CHEST_ITEM_COUNT = 2;
 export const CHEST_SPAWN_DISTANCE = 1.0;
 export const ROOM_CHEST = { x: 8, y: 0.95 } as const;
 export const ROOM_CHEST_SPAWN = { x: 8, y: 2.0 } as const;
-export const ROOM_EXIT = { x: 6.8, y: 9.6, w: 2.4, h: 1.4 } as const;
+/** Players enter the igloo interior from the bottom (south) side of the room... */
+export const ROOM_ENTRY = { x: 11.8, y: 9.3, radius: 1.6 } as const;
+/** ...and leave through the exit mat at the top (north) side. */
+export const ROOM_EXIT = { x: 1.5, y: 2.0, w: 2.4, h: 1.4 } as const;
 
 // ---------------------------------------------------------------------------
 // Enemies

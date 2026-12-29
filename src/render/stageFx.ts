@@ -403,8 +403,8 @@ export class WeatherSystem {
         speed: near ? 1.15 + this.rng() * 0.5 : 0.55 + this.rng() * 0.55,
         sway: 3 + this.rng() * 9,
         phase: this.rng() * Math.PI * 2,
-        size: near ? 0.85 + this.rng() * 0.5 : 0.45 + this.rng() * 0.42,
-        alpha: near ? 0.78 + this.rng() * 0.22 : 0.46 + this.rng() * 0.34,
+        size: near ? 0.95 + this.rng() * 0.55 : 0.5 + this.rng() * 0.45,
+        alpha: near ? 0.85 + this.rng() * 0.15 : 0.52 + this.rng() * 0.32,
         windFactor: 0.7 + this.rng() * 0.6,
       });
     }
@@ -438,6 +438,10 @@ export class WeatherSystem {
     const gustSpeed = 1 + gust * 0.75;
     const windX = params.windX * (1 + gust * 0.9);
     const windY = params.windY * (1 + gust * 0.9);
+    // Unit wind vector for streaks (fallback: straight down; interior has zero wind & streaks).
+    const windLen = Math.hypot(params.windX, params.windY);
+    const wux = windLen > 1e-6 ? params.windX / windLen : 0;
+    const wuy = windLen > 1e-6 ? params.windY / windLen : 1;
 
     for (let i = 0; i < MAX_SNOWFLAKES; i++) {
       const flake = this.flakes[i];
@@ -448,24 +452,31 @@ export class WeatherSystem {
         continue;
       }
       if (!sprite.visible) sprite.visible = true;
-      // Gravity pulls flakes down; the wind vector (from the igloo toward the players) pushes
-      // them along its screen direction so the blizzard visibly streams away from the igloo.
-      const dy = params.snowSpeed * flake.speed * gustSpeed + windY * 0.6 * flake.windFactor;
-      const dx = windX * flake.windFactor + Math.cos(time * 0.9 + flake.phase) * 10;
+      // Snow drifts strongly along the wind vector (from the igloo toward the players);
+      // gravity is only a light downward bias so the wind direction dominates the motion.
+      const dy =
+        params.snowSpeed * flake.speed * 0.55 * gustSpeed + windY * 0.85 * flake.windFactor;
+      const dx = windX * flake.windFactor + Math.cos(time * 0.9 + flake.phase) * 8;
       flake.u += (dx * dt) / w;
       flake.v += (dy * dt) / h;
-      if (flake.v > 1.035) {
-        flake.v -= 1.07;
+      if (flake.v > 1.04) {
+        flake.v -= 1.08;
         flake.u = this.rng();
-      } else if (flake.v < -0.035) {
-        flake.v += 1.07;
+      } else if (flake.v < -0.04) {
+        flake.v += 1.08;
       }
-      if (flake.u < -0.035) flake.u += 1.07;
-      else if (flake.u > 1.035) flake.u -= 1.07;
+      if (flake.u < -0.04) {
+        flake.u += 1.08;
+        flake.v = this.rng();
+      } else if (flake.u > 1.04) {
+        flake.u -= 1.08;
+        flake.v = this.rng();
+      }
       const swayX = Math.sin(time * 1.7 + flake.phase) * flake.sway;
-      sprite.position.set(flake.u * w + swayX, flake.v * h);
+      const swayY = Math.cos(time * 1.3 + flake.phase) * flake.sway * 0.5;
+      sprite.position.set(flake.u * w + swayX, flake.v * h + swayY);
       sprite.scale.set(flake.size);
-      sprite.alpha = flake.alpha * (0.82 + 0.18 * params.storm);
+      sprite.alpha = flake.alpha * (0.86 + 0.14 * params.storm);
     }
 
     const streakVisible = Math.min(MAX_STREAKS, params.streakCount);
@@ -480,18 +491,19 @@ export class WeatherSystem {
         continue;
       }
       if (!sprite.visible) sprite.visible = true;
-      // Streaks align with the wind vector (plus a little gravity bias).
-      const vx = params.windX * 2.3 * streak.windFactor * gustSpeed;
-      const vy =
-        (42 + params.streakSpeed * 0.42 * streak.speedFactor) * gustSpeed +
-        params.windY * 1.15 * streak.windFactor * gustSpeed;
+      // Streaks travel along the wind vector (no vertical baseline) — the whole rain of
+      // gust lines visibly streams from the igloo side across the screen.
+      const speed = (params.streakSpeed * streak.speedFactor + 80) * gustSpeed;
+      const vx = wux * speed * streak.windFactor + 18;
+      const vy = wuy * speed * streak.windFactor + 24;
       streak.u += (vx * dt) / w;
       streak.v += (vy * dt) / h;
-      if (streak.v > 1.08) {
-        streak.v -= 1.16;
-        streak.u = this.rng() * 1.1;
-      } else if (streak.v < -0.08) {
-        streak.v += 1.16;
+      if (streak.v > 1.1) {
+        streak.v -= 1.2;
+        streak.u = this.rng() * 1.15;
+      } else if (streak.v < -0.1) {
+        streak.v += 1.2;
+        streak.u = this.rng() * 1.15;
       }
       if (streak.u < -0.1) {
         streak.u += 1.2;
@@ -500,11 +512,11 @@ export class WeatherSystem {
         streak.u -= 1.2;
         streak.v = this.rng();
       }
-      const lengthPx = (36 + 130 * params.storm) * streak.len;
+      const lengthPx = (52 + 125 * params.storm) * streak.len;
       sprite.position.set(streak.u * w, streak.v * h);
       sprite.rotation = Math.atan2(vy, vx);
-      sprite.scale.set(lengthPx / 64, (0.5 + 0.9 * params.storm) * streak.thin);
-      sprite.alpha = Math.min(0.8, (0.16 + 0.52 * params.storm) * streak.alpha);
+      sprite.scale.set(lengthPx / 64, (0.65 + 0.85 * params.storm) * streak.thin);
+      sprite.alpha = Math.min(0.9, (0.3 + 0.58 * params.storm) * streak.alpha);
     }
   }
 

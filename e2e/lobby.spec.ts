@@ -33,6 +33,11 @@ test.describe("lobby", () => {
     );
     await expect(page.locator("#add-penguin-note")).toContainText("Adds P2 on this keyboard");
 
+    // The launch steps explain the wind compass (step 1 copy reworded).
+    await expect(page.locator(".run-steps li").first()).toContainText(
+      "Follow the slanting snow and your scarf — walk into the wind to find each igloo, warming up at campfires and shelters on the way.",
+    );
+
     // Controls legend is complete.
     const controls = page.locator(".controls-panel");
     await expect(controls).toBeVisible();

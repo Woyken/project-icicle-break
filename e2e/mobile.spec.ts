@@ -13,6 +13,7 @@ import {
   playToLobby,
   setSpeed,
   settleFrames,
+  settleTransition,
   skipOnDesktop,
   startRun,
   startRunFromLobby,
@@ -44,6 +45,15 @@ test.describe("mobile landscape (844×390, touch)", () => {
     await waitForUi(page, "ui.phase === 'field' && ui.leg === 1 && state.tick > 2");
     await expect(page.getByTestId("game-canvas").locator("canvas")).toBeVisible();
     await expectNoHorizontalOverflow(page, "mobile field");
+
+    // Leg-start wind tutorial is visible on touch too and fits inside 844×390.
+    const wind = page.getByTestId("wind-tutorial");
+    await expect(wind).toBeVisible();
+    await expect(wind).toHaveAttribute("data-leg", "1");
+    await expect(wind).toContainText("Waddle INTO the wind");
+    await expect(wind).toContainText("arrow = igloo");
+    await expectFitsInViewport(page, '[data-testid="wind-tutorial"]', "wind tutorial");
+    await expectNoHorizontalOverflow(page, "mobile field with wind tutorial");
 
     // Touch controls: virtual stick + interact button are visible in the field.
     const controls = page.getByTestId("touch-controls");
@@ -101,6 +111,14 @@ test.describe("mobile landscape (844×390, touch)", () => {
     await teleportToDoor(page);
     await waitForUi(page, "ui.phase === 'igloo_interior' && ui.leg === 1");
 
+    // The field-only wind tutorial is gone in the interior. Freeze the sim while the 1.2 s
+    // enter reveal settles so the captured interior is the fully revealed room (frames still
+    // render while speed is 0, so the HUD/card still updates).
+    await expect(page.getByTestId("wind-tutorial")).toHaveCount(0);
+    expect((await getUi(page)).hud.windTutorial).toBeNull();
+    await setSpeed(page, 0);
+    await settleTransition(page, "enter");
+
     const room = await interior(page);
     const offer = room.groundItems.find((item) => item.kind === "offer" && item.ownerId === 1);
     expect(offer, "P1 should have a personal offer").toBeTruthy();
@@ -122,6 +140,9 @@ test.describe("mobile landscape (844×390, touch)", () => {
     await settleFrames(page, 3);
     await capture(page, "mobile-touch");
     await expectNoHorizontalOverflow(page, "mobile interior with item card");
+
+    // Unfreeze so the touch taps drive real sim ticks again.
+    await setSpeed(page, 1);
 
     const centerOf = async (testId: string): Promise<{ x: number; y: number }> => {
       const box = await expectFitsInViewport(page, `[data-testid="${testId}"]`, testId);
@@ -277,10 +298,11 @@ test.describe("mobile landscape (844×390, touch)", () => {
     await settleFrames(page, 3);
     await capture(page, "mobile-victory");
 
-    // Touch controls and boss bar are gone on the results screen.
+    // Touch controls, boss bar and the field-only wind tutorial are gone on the results screen.
     const ids = await visibleTestIds(page);
     expect(ids).not.toContain("touch-controls");
     expect(ids).not.toContain("boss-bar");
+    expect(ids).not.toContain("wind-tutorial");
     expect(ids).toContain("back-to-lobby");
     expect(ids).toContain("play-again");
 

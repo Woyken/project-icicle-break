@@ -3,7 +3,15 @@
  * be unit tested directly. Storm intensity is 0..1 and drives snow, wind and colour grade.
  */
 
-import type { Boss, InteriorState, LegLayout, Penguin, PenguinState, RunPhase } from "../sim/types";
+import type {
+  Boss,
+  InteriorState,
+  LegLayout,
+  Penguin,
+  PenguinState,
+  PlayerInput,
+  RunPhase,
+} from "../sim/types";
 import { groundToScreen } from "./iso";
 
 export type ColdStage =
@@ -302,6 +310,8 @@ export interface WeatherScene {
   legTime: number;
   penguins: readonly Penguin[];
   interior: InteriorState | null;
+  /** Live sim inputs (RunState.inputs) — used for directional approach feedback. */
+  inputs?: Record<number, PlayerInput>;
 }
 
 export const BOSS_STORM_BASE = 0.5;
@@ -377,8 +387,26 @@ export interface WindDirection {
 /** Default screen-left wind used outside the field, at the igloo, or without a direction. */
 export const FALLBACK_WIND_DIR: WindDirection = { x: -1, y: 0 };
 export const WIND_MIN_DISTANCE = 0.25;
-export const WIND_CALM_SPEED = 26;
-export const WIND_STORM_SPEED = 240;
+/** Field wind magnitude (screen px/s) = CALM + STORM * storm^EXPONENT (interior = 0). */
+export const WIND_CALM_SPEED = 55;
+export const WIND_STORM_SPEED = 410;
+export const WIND_STORM_EXPONENT = 0.9;
+/** Snow gravity/downward speed range (px/s) — kept low so the wind vector dominates motion. */
+export const SNOW_FALL_SPEED_MIN = 32;
+export const SNOW_FALL_SPEED_MAX = 105;
+/** Storm reduction at full approach (+1) / increase at full retreat (-1). */
+export const APPROACH_STORM_DELTA = 0.18;
+/** Exponential smoothing time constant for the approach bias (seconds). */
+export const APPROACH_TAU = 0.25;
+/** Minimum input magnitude for a penguin to count as walking (and steering the feedback). */
+export const APPROACH_MIN_INPUT = 0.1;
+
+/** Wind speed magnitude (px/s) for a storm level and phase. */
+export function windMagnitude(storm: number, phase: RunPhase): number {
+  if (phase === "igloo_interior") return 0;
+  const s = clamp(storm, 0, 1);
+  return WIND_CALM_SPEED + WIND_STORM_SPEED * Math.pow(s, WIND_STORM_EXPONENT);
+}
 
 /** Centroid of local penguins on the ground (falls back to the first penguin). */
 function localGroundCentroid(
@@ -418,14 +446,77 @@ export function windDirection(scene: WeatherScene, localIds: readonly number[]):
   return { x: screen.x / len, y: screen.y / len };
 }
 
+/**
+ * Directional approach feedback in [-1, 1]: +1 when local penguins walk straight toward the
+ * igloo (into the wind), -1 when walking straight away from it, 0 when idle / off-field.
+ * Screen-relative inputs are converted to ground directions (spec §3.1) and dotted with the
+ * ground vector from each penguin to the igloo, averaged weighted by input magnitude.
+ */
+export function approachIntent(scene: WeatherScene, localIds: readonly number[]): number {
+  if (scene.phase !== "field" || !scene.inputs) return 0;
+  const localSet = new Set(localIds);
+  let weighted = 0;
+  let totalWeight = 0;
+  for (const p of scene.penguins) {
+    if (!localSet.has(p.id)) continue;
+    const input = scene.inputs[p.id];
+    if (!input) continue;
+    const mx = Number.isFinite(input.moveX) ? input.moveX : 0;
+    const my = Number.isFinite(input.moveY) ? input.moveY : 0;
+    const mag = Math.hypot(mx, my);
+    if (mag <= APPROACH_MIN_INPUT) continue;
+    // Screen-relative stick → normalised ground direction (same mapping as the sim).
+    let gx = mx / 64 + my / 32;
+    let gy = -mx / 64 + my / 32;
+    const glen = Math.hypot(gx, gy);
+    if (glen <= 1e-9) continue;
+    gx /= glen;
+    gy /= glen;
+    // Ground vector from the penguin toward the igloo.
+    const tx = scene.layout.igloo.x - p.x;
+    const ty = scene.layout.igloo.y - p.y;
+    const tlen = Math.hypot(tx, ty);
+    if (tlen <= 1e-6) continue;
+    const dot = clamp((gx * tx + gy * ty) / tlen, -1, 1);
+    const weight = Math.min(1, mag);
+    weighted += dot * weight;
+    totalWeight += weight;
+  }
+  if (totalWeight <= 1e-9) return 0;
+  return clamp(weighted / totalWeight, -1, 1);
+}
+
+/** Storms calm down when approaching the igloo (+1) and intensify when retreating (-1). */
+export function stormWithApproach(storm: number, approach: number): number {
+  const a = clamp(approach, -1, 1);
+  return clamp(storm - APPROACH_STORM_DELTA * a, 0.04, 1);
+}
+
+/** Exponential smoothing for the approach bias (tau = 0.25 s); dt ≤ 0 keeps the previous value. */
+export function smoothApproach(
+  previous: number,
+  target: number,
+  dt: number,
+  tau: number = APPROACH_TAU,
+): number {
+  const prev = clamp(previous, -1, 1);
+  const tgt = clamp(target, -1, 1);
+  if (!(dt > 0)) return prev;
+  const k = 1 - Math.exp(-dt / Math.max(1e-4, tau));
+  return clamp(prev + (tgt - prev) * k, -1, 1);
+}
+
 /** Particle budget / motion parameters for a storm level, phase and motion preference. */
 export function weatherParams(
   storm: number,
   phase: RunPhase,
   reducedMotion = false,
   windDir: WindDirection = FALLBACK_WIND_DIR,
+  approach = 0,
 ): WeatherParams {
-  const raw = clamp(storm, 0, 1);
+  // Optional directional feedback: approaching the igloo calms the storm, retreating worsens it.
+  // With approach = 0 (default) the input storm is used unchanged.
+  const raw = approach === 0 ? clamp(storm, 0, 1) : clamp(stormWithApproach(storm, approach), 0, 1);
   // Interiors stay calm and results are toned down no matter what storm value is passed.
   const s =
     phase === "igloo_interior"
@@ -434,11 +525,12 @@ export function weatherParams(
         ? Math.min(raw, 0.45)
         : raw;
   let snowCount = Math.round(lerp(44, MAX_SNOWFLAKES, s));
-  let streakCount = Math.round(clamp((s - 0.08) / 0.92, 0, 1) * MAX_STREAKS);
-  let snowSpeed = lerp(46, 160, s);
+  // Streaks ramp in early: ~40 at leg start (s ≈ 0.35), saturated by s ≈ 0.5, 0 near calm.
+  let streakCount = Math.round(clamp((s - 0.02) / 0.48, 0, 1) * MAX_STREAKS);
+  let snowSpeed = lerp(SNOW_FALL_SPEED_MIN, SNOW_FALL_SPEED_MAX, s);
   // Wind magnitude grows with the storm; the interior is always calm (zero wind).
-  let windMag = phase === "igloo_interior" ? 0 : WIND_CALM_SPEED + WIND_STORM_SPEED * s * s;
-  let streakSpeed = lerp(190, 720, s);
+  let windMag = windMagnitude(s, phase);
+  let streakSpeed = lerp(220, 760, s);
   // The field ground is already night-graded (blue-hour multiply + tile tint), so the storm
   // overlay only adds a gentle extra darkening on top as the storm rises.
   let gradeAlpha = phase === "igloo_interior" ? 0.05 : 0.32 * s;

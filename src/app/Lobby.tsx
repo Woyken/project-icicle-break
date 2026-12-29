@@ -194,8 +194,8 @@ export default function Lobby() {
                     1
                   </span>
                   <span>
-                    Walk into the wind to find each igloo — warm up at campfires and shelters on the
-                    way.
+                    Follow the slanting snow and your scarf — walk into the wind to find each igloo,
+                    warming up at campfires and shelters on the way.
                   </span>
                 </li>
                 <li>

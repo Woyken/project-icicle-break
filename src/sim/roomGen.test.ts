@@ -8,6 +8,7 @@ import {
   OFFER_DISTANCE_FROM_MAT,
   OFFER_EMPTY_CHANCE,
   ROOM_CHEST,
+  ROOM_ENTRY,
   ROOM_EXIT,
 } from "./constants";
 import { distance } from "./math";
@@ -16,6 +17,7 @@ import { ITEMS, ITEM_BY_ID, ITEM_IDS, SLOT_ORDER, createEmptyEquipment } from ".
 import type { Equipment, Slot } from "./types";
 import {
   createInterior,
+  entrySpotFor,
   generateOffers,
   isInExitZone,
   matPosition,
@@ -46,16 +48,16 @@ const EXPECTED_MATS: Readonly<Record<number, ReadonlyArray<readonly [number, num
     [11.0, 6.3],
   ],
   5: [
-    [3.6, 3.4],
-    [8.0, 3.4],
-    [12.4, 3.4],
+    [4.75, 3.4],
+    [8.5, 3.4],
+    [12.25, 3.4],
     [5.2, 6.3],
     [10.8, 6.3],
   ],
   6: [
-    [3.6, 3.4],
-    [8.0, 3.4],
-    [12.4, 3.4],
+    [4.75, 3.4],
+    [8.5, 3.4],
+    [12.25, 3.4],
     [3.6, 6.3],
     [8.0, 6.3],
     [12.4, 6.3],
@@ -67,6 +69,40 @@ const EXPECTED_OFFER_OFFSETS: ReadonlyArray<readonly [number, number]> = [
   [0, 1.2],
   [1.15, 1.0],
 ];
+
+const EXPECTED_ENTRY_LAYOUTS: Readonly<Record<number, ReadonlyArray<readonly [number, number]>>> = {
+  1: [[0, 0]],
+  2: [
+    [-0.85, 0],
+    [0.85, 0],
+  ],
+  3: [
+    [-1.25, 0],
+    [0, 0],
+    [1.25, 0],
+  ],
+  4: [
+    [-0.9, -0.55],
+    [0.9, -0.55],
+    [-0.9, 0.55],
+    [0.9, 0.55],
+  ],
+  5: [
+    [-1.25, -0.55],
+    [0, -0.55],
+    [1.25, -0.55],
+    [-0.65, 0.55],
+    [0.65, 0.55],
+  ],
+  6: [
+    [-1.25, -0.55],
+    [0, -0.55],
+    [1.25, -0.55],
+    [-1.25, 0.55],
+    [0, 0.55],
+    [1.25, 0.55],
+  ],
+};
 
 function isInsideExit(x: number, y: number): boolean {
   return (
@@ -144,7 +180,14 @@ describe("matPosition", () => {
         expect(mat.x).toBeLessThan(INTERIOR_WIDTH);
         expect(mat.y).toBeGreaterThan(0);
         expect(mat.y).toBeLessThan(INTERIOR_HEIGHT);
-        expect(isInsideExit(mat.x, mat.y)).toBe(false);
+        // Mats (including the 5–6 player back row) stay fully clear of the top exit mat.
+        const footprint = 1.375;
+        const overlapsExit =
+          mat.x + footprint / 2 > ROOM_EXIT.x &&
+          mat.x - footprint / 2 < ROOM_EXIT.x + ROOM_EXIT.w &&
+          mat.y + footprint / 2 > ROOM_EXIT.y &&
+          mat.y - footprint / 2 < ROOM_EXIT.y + ROOM_EXIT.h;
+        expect(overlapsExit).toBe(false);
         expect(distance(mat.x, mat.y, ROOM_CHEST.x, ROOM_CHEST.y)).toBeGreaterThan(1);
       }
     }
@@ -152,9 +195,51 @@ describe("matPosition", () => {
 
   it("clamps out-of-range party sizes and indices deterministically", () => {
     expect(matPosition(0, 0)).toEqual({ x: 8, y: 4.8 });
-    expect(matPosition(0, 99)).toEqual({ x: 3.6, y: 3.4 });
+    expect(matPosition(0, 99)).toEqual({ x: 4.75, y: 3.4 });
     expect(matPosition(99, 6)).toEqual({ x: 12.4, y: 6.3 });
-    expect(matPosition(-3, 6)).toEqual({ x: 3.6, y: 3.4 });
+    expect(matPosition(-3, 6)).toEqual({ x: 4.75, y: 3.4 });
+  });
+});
+
+describe("entrySpotFor", () => {
+  it("matches the arrival formation table around the bottom entry mat for 1..6", () => {
+    for (let partySize = 1; partySize <= MAX_PENGUINS; partySize++) {
+      const expected = EXPECTED_ENTRY_LAYOUTS[partySize];
+      if (!expected) throw new Error(`missing expected entry layout for ${partySize}`);
+      expect(expected).toHaveLength(partySize);
+      for (let index = 0; index < partySize; index++) {
+        const spot = entrySpotFor(index, partySize);
+        const [dx, dy] = expected[index] ?? [Number.NaN, Number.NaN];
+        expect(spot.x).toBeCloseTo(ROOM_ENTRY.x + dx, 9);
+        expect(spot.y).toBeCloseTo(ROOM_ENTRY.y + dy, 9);
+      }
+    }
+  });
+
+  it("orders back-row entry slots before front-row slots for 4..6 players", () => {
+    for (const [partySize, backCount] of [
+      [4, 2],
+      [5, 3],
+      [6, 3],
+    ] as const) {
+      for (let index = 0; index < partySize; index++) {
+        const spot = entrySpotFor(index, partySize);
+        if (index < backCount) {
+          expect(spot.y).toBeLessThan(ROOM_ENTRY.y);
+          expect(spot.y).toBeCloseTo(ROOM_ENTRY.y - 0.55, 9);
+        } else {
+          expect(spot.y).toBeGreaterThan(ROOM_ENTRY.y);
+          expect(spot.y).toBeCloseTo(ROOM_ENTRY.y + 0.55, 9);
+        }
+      }
+    }
+  });
+
+  it("clamps out-of-range party sizes and indices deterministically", () => {
+    expect(entrySpotFor(0, 0)).toEqual({ x: ROOM_ENTRY.x, y: ROOM_ENTRY.y });
+    expect(entrySpotFor(0, 99)).toEqual({ x: ROOM_ENTRY.x - 1.25, y: ROOM_ENTRY.y - 0.55 });
+    expect(entrySpotFor(99, 6)).toEqual({ x: ROOM_ENTRY.x + 1.25, y: ROOM_ENTRY.y + 0.55 });
+    expect(entrySpotFor(-3, 6)).toEqual({ x: ROOM_ENTRY.x - 1.25, y: ROOM_ENTRY.y - 0.55 });
   });
 });
 
@@ -175,6 +260,8 @@ describe("createInterior", () => {
       expect(interior.height).toBe(INTERIOR_HEIGHT);
       expect(interior.exit).toEqual(ROOM_EXIT);
       expect(interior.exit).not.toBe(ROOM_EXIT);
+      expect(interior.entry).toEqual(ROOM_ENTRY);
+      expect(interior.entry).not.toBe(ROOM_ENTRY);
       expect(interior.exitTimer).toBe(EXIT_COUNTDOWN);
       expect(interior.exitTimer).toBe(10);
       expect(interior.exitRunning).toBe(false);
@@ -200,7 +287,19 @@ describe("createInterior", () => {
         const center = spots[1];
         if (!center) throw new Error("missing center offer");
         expect(center.y - mat.y).toBeCloseTo(OFFER_DISTANCE_FROM_MAT, 9);
+
+        const entrySpot = interior.entrySpots[id];
+        const expectedEntry = entrySpotFor(index, size);
+        expect(entrySpot).toEqual(expectedEntry);
+        expect(entrySpot?.x).toBeCloseTo(expectedEntry.x, 9);
+        expect(entrySpot?.y).toBeCloseTo(expectedEntry.y, 9);
       });
+
+      expect(
+        Object.keys(interior.entrySpots)
+          .map(Number)
+          .sort((a, b) => a - b),
+      ).toEqual([...ids].sort((a, b) => a - b));
     }
   });
 
@@ -272,6 +371,51 @@ describe("createInterior", () => {
     }
   });
 
+  it("keeps entry spots inside the room margin, within entry radius, distinct and clear for 1..6", () => {
+    for (const size of partySizes) {
+      const ids = Array.from({ length: size }, (_, i) => 100 + i);
+      const interior = createInterior(ids);
+      const spots = ids.map((id) => interior.entrySpots[id]);
+      for (const spot of spots) {
+        if (!spot) throw new Error("missing entry spot");
+        // Margin from walls and inside the room.
+        expect(spot.x).toBeGreaterThanOrEqual(0.65);
+        expect(spot.x).toBeLessThanOrEqual(15.35);
+        expect(spot.y).toBeGreaterThanOrEqual(0.65);
+        expect(spot.y).toBeLessThanOrEqual(10.35);
+        expect(spot.x).toBeGreaterThan(0);
+        expect(spot.x).toBeLessThan(INTERIOR_WIDTH);
+        expect(spot.y).toBeGreaterThan(0);
+        expect(spot.y).toBeLessThan(INTERIOR_HEIGHT);
+        // Compact around the bottom entry mat.
+        expect(distance(spot.x, spot.y, interior.entry.x, interior.entry.y)).toBeLessThanOrEqual(
+          interior.entry.radius + 1e-9,
+        );
+        // Clear of the top exit zone, chest, mats and all offers.
+        expect(isInExitZone(interior, spot.x, spot.y)).toBe(false);
+        expect(isInsideExit(spot.x, spot.y)).toBe(false);
+        expect(distance(spot.x, spot.y, ROOM_CHEST.x, ROOM_CHEST.y)).toBeGreaterThan(1);
+        for (const id of ids) {
+          const mat = interior.mats[id];
+          if (!mat) throw new Error("missing mat");
+          expect(distance(spot.x, spot.y, mat.x, mat.y)).toBeGreaterThanOrEqual(1.0 - 1e-9);
+          for (const offer of offerPoints(interior, id)) {
+            expect(distance(spot.x, spot.y, offer.x, offer.y)).toBeGreaterThanOrEqual(1.0 - 1e-9);
+          }
+        }
+      }
+      // No two penguins arrive on top of each other.
+      for (let i = 0; i < spots.length; i++) {
+        for (let j = i + 1; j < spots.length; j++) {
+          const a = spots[i];
+          const b = spots[j];
+          if (!a || !b) throw new Error("missing entry spot");
+          expect(distance(a.x, a.y, b.x, b.y)).toBeGreaterThanOrEqual(1.0 - 1e-9);
+        }
+      }
+    }
+  });
+
   it("is deterministic for the given ids and accepts an optional rng without changing the layout", () => {
     const a = createInterior([3, 1, 2, 7]);
     const b = createInterior([3, 1, 2, 7]);
@@ -286,6 +430,8 @@ describe("createInterior", () => {
     const empty = createInterior([]);
     expect(empty.mats).toEqual({});
     expect(empty.offerSpots).toEqual({});
+    expect(empty.entrySpots).toEqual({});
+    expect(empty.entry).toEqual(ROOM_ENTRY);
     expect(empty.exit).toEqual(ROOM_EXIT);
     expect(empty.exitTimer).toBe(10);
     expect(empty.exitRunning).toBe(false);
@@ -309,6 +455,21 @@ describe("isInExitZone", () => {
     expect(isInExitZone(interior, x + w / 2, y + h + 0.001)).toBe(false);
     expect(isInExitZone(interior, 8, 5.8)).toBe(false);
     expect(isInExitZone(interior, -100, -100)).toBe(false);
+  });
+
+  it("places the exit zone at the top side of the room and keeps the bottom entry out of it", () => {
+    const interior = createInterior([1, 2]);
+    expect(ROOM_EXIT).toEqual({ x: 1.5, y: 2.0, w: 2.4, h: 1.4 });
+    expect(ROOM_EXIT.x + ROOM_EXIT.w / 2).toBeCloseTo(2.7, 9);
+    expect(ROOM_EXIT.y + ROOM_EXIT.h / 2).toBeCloseTo(2.7, 9);
+    expect(isInExitZone(interior, 2.7, 2.7)).toBe(true);
+    expect(isInExitZone(interior, ROOM_ENTRY.x, ROOM_ENTRY.y)).toBe(false);
+    expect(isInExitZone(interior, 8, 10.3)).toBe(false);
+    for (const id of [1, 2]) {
+      const spot = interior.entrySpots[id];
+      if (!spot) throw new Error("missing entry spot");
+      expect(isInExitZone(interior, spot.x, spot.y)).toBe(false);
+    }
   });
 });
 

@@ -3,6 +3,9 @@
  * C:/Users/karol/AppData/Local/Temp/opencode/icicle/e2e-<name>.png (not committed).
  * Landing + lobby-2p are captured by landing.spec.ts / lobby.spec.ts; the mobile
  * shots (mobile-field, mobile-touch, portrait-guard) by mobile.spec.ts.
+ *
+ * Smooth igloo transitions run in real time (enter 1.2 s, exit 0.55 s), so interior and
+ * collapse captures freeze the sim and wait for the transition to settle first.
  */
 import {
   capture,
@@ -15,6 +18,7 @@ import {
   placePenguin,
   setSpeed,
   settleFrames,
+  settleTransition,
   skipOnMobile,
   startRun,
   teleportToDoor,
@@ -30,15 +34,25 @@ test.describe("visual review screenshots (desktop)", () => {
     skipOnMobile(testInfo);
   });
 
-  test("field-start and field-igloo", async ({ page }) => {
+  test("field-start (with wind tutorial) and field-igloo (tutorial hidden near igloo)", async ({
+    page,
+  }) => {
     await openApp(page);
     await startRun(page, { seed: 20261229, players: ["Pip"] });
-    await waitForUi(page, "ui.phase === 'field' && ui.leg === 1 && state.tick > 20");
+    await waitForUi(
+      page,
+      "ui.phase === 'field' && ui.leg === 1 && state.tick > 20 && ui.hud.windTutorial?.visible === true",
+    );
+    // Leg-start wind compass tutorial is part of the field HUD.
+    const wind = page.getByTestId("wind-tutorial");
+    await expect(wind).toBeVisible();
+    await expect(wind).toHaveAttribute("data-leg", "1");
     await settleFrames(page, 4);
     await capture(page, "field-start");
 
     // Stand a few tiles short of the igloo door (outside the 1.6-tile door zone) so the
-    // camera settles on the igloo, dome, door ring and warm glow.
+    // camera settles on the igloo, dome, door ring and warm glow. Distance < 9 tiles hides
+    // the wind tutorial.
     const spot = await page.evaluate(() => {
       const run = window.__ICICLE__.getState();
       if (!run) throw new Error("missing run state");
@@ -53,22 +67,28 @@ test.describe("visual review screenshots (desktop)", () => {
     await waitForUi(page, `state.tick > ${tickNow + 24}`);
     await settleFrames(page, 4);
     expect((await page.evaluate(() => window.__ICICLE__.getUi())).phase).toBe("field");
+    await expect(wind).toHaveCount(0);
     await capture(page, "field-igloo");
   });
 
-  test("interior and item-card", async ({ page }) => {
+  test("interior (settled after the enter transition) and item-card", async ({ page }) => {
     await openApp(page);
     await startRun(page, { seed: 20261229, players: ["Pip"] });
     await waitForUi(page, "ui.phase === 'field' && ui.leg === 1 && state.tick > 1");
 
-    // Interior at the spawn mat: intro banner + 3 offers on the ground + chest.
+    // Interior at the bottom entry mat: intro banner + 3 offers mid-room + chest at the top.
+    // Freeze the sim as soon as we are inside so the HUD stays at the intro banner, then
+    // wait in real time for the 1.2 s exterior→interior reveal to finish before capturing.
     await teleportToDoor(page);
     await waitForUi(page, "ui.phase === 'igloo_interior' && ui.leg === 1");
+    await setSpeed(page, 0);
     await expect(page.getByTestId("exit-banner")).toBeVisible();
+    await expect(page.getByTestId("wind-tutorial")).toHaveCount(0);
+    await settleTransition(page, "enter");
     await settleFrames(page, 4);
     await capture(page, "interior");
 
-    // Item card open on the first personal offer.
+    // Item card open on the first personal offer (HUD still updates while the sim is frozen).
     const offer = await page.evaluate(() => {
       const run = window.__ICICLE__.getState();
       const item = run?.groundItems.find((g) => g.kind === "offer");
@@ -82,12 +102,14 @@ test.describe("visual review screenshots (desktop)", () => {
     await capture(page, "item-card");
   });
 
-  test("exit-countdown (3 penguins, majority on the mat)", async ({ page }) => {
+  test("exit-countdown (3 penguins, majority on the top exit mat)", async ({ page }) => {
     await openApp(page);
     await startRun(page, { seed: 8080, players: ["Pip", "Pebble", "Waddle"] });
     await waitForUi(page, "ui.phase === 'field' && ui.localCount === 3 && state.tick > 1");
     await teleportToDoor(page);
     await waitForUi(page, "ui.phase === 'igloo_interior' && ui.party.length === 3");
+    // Let the enter reveal settle before staging the countdown.
+    await settleTransition(page, "enter");
     const room = await interior(page);
     const cx = room.exit.x + room.exit.w / 2;
     const cy = room.exit.y + room.exit.h / 2;
@@ -109,6 +131,8 @@ test.describe("visual review screenshots (desktop)", () => {
     await openApp(page);
     await startRun(page, { seed: 6060, players: ["Pip"] });
     await fastForwardToBoss(page);
+    // Let the interior→collapse exit overlay finish before staging the boss fight.
+    await settleTransition(page, "exit");
     await waitForUi(page, "ui.bossState === 'idle' && (ui.hud.boss?.hp ?? 0) >= 580", null, 6000);
 
     await hurtBoss(page, 210);
@@ -133,13 +157,18 @@ test.describe("visual review screenshots (desktop)", () => {
   test("wipe results (2 penguins downed in the field)", async ({ page }) => {
     await openApp(page);
     await startRun(page, { seed: 9001, players: ["Pip", "Pebble"] });
-    await waitForUi(page, "ui.phase === 'field' && ui.leg === 1 && state.tick > 18");
+    await waitForUi(
+      page,
+      "ui.phase === 'field' && ui.leg === 1 && state.tick > 18 && ui.hud.windTutorial?.visible === true",
+    );
     await wipeParty(page);
     await waitForUi(
       page,
       "ui.phase === 'results' && ui.result?.victory === false && ui.hud.phase === 'results'",
     );
     await expect(page.getByTestId("results-title")).toHaveText("Wiped");
+    // The field tutorial (and every other field overlay) unmounts on the results screen.
+    await expect(page.getByTestId("wind-tutorial")).toHaveCount(0);
     await settleFrames(page, 6);
     await capture(page, "wipe");
   });

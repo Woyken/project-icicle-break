@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  APPROACH_STORM_DELTA,
+  APPROACH_TAU,
   MAX_SNOWFLAKES,
   MAX_STREAKS,
+  SNOW_FALL_SPEED_MAX,
+  SNOW_FALL_SPEED_MIN,
+  approachIntent,
+  smoothApproach,
+  stormWithApproach,
+  windMagnitude,
   COLD_FROST_ALPHA_MAX,
   COLD_HALO_ALPHA_MAX,
   COLD_SHIVER_AMP_MAX,
@@ -427,6 +435,177 @@ describe("windDirection (compass toward the igloo)", () => {
       FALLBACK_WIND_DIR,
     );
     expect(windDirection({ ...base, penguins: [] }, [1])).toEqual(FALLBACK_WIND_DIR);
+  });
+});
+
+describe("stronger directional wind params", () => {
+  it("wind magnitude = 55 + 410 * storm^0.9 on field, 0 inside the igloo", () => {
+    expect(WIND_CALM_SPEED).toBe(55);
+    expect(WIND_STORM_SPEED).toBe(410);
+    expect(windMagnitude(0, "field")).toBeCloseTo(55, 9);
+    expect(windMagnitude(0.35, "field")).toBeCloseTo(55 + 410 * Math.pow(0.35, 0.9), 9);
+    expect(windMagnitude(1, "field")).toBeCloseTo(465, 9);
+    expect(windMagnitude(0.35, "igloo_interior")).toBe(0);
+    expect(windMagnitude(1, "igloo_interior")).toBe(0);
+    expect(windMagnitude(0.74, "collapse")).toBeGreaterThan(300);
+  });
+
+  it("leg-start storm (~0.35): wind clearly dominates light snow gravity and shows ~41 streaks", () => {
+    const p = weatherParams(0.35, "field", false, { x: 0.894, y: 0.447 });
+    const mag = Math.hypot(p.windX, p.windY);
+    expect(mag).toBeGreaterThan(200);
+    expect(mag).toBeLessThan(230);
+    expect(p.windX / mag).toBeCloseTo(0.894, 3);
+    expect(p.windY / mag).toBeCloseTo(0.447, 3);
+    expect(p.snowSpeed).toBeGreaterThanOrEqual(SNOW_FALL_SPEED_MIN);
+    expect(p.snowSpeed).toBeLessThanOrEqual(SNOW_FALL_SPEED_MAX);
+    expect(p.snowSpeed).toBeCloseTo(32 + (105 - 32) * 0.35, 6);
+    expect(p.snowSpeed).toBeLessThan(mag * 0.4);
+    // round((0.35 - 0.02) / 0.48 * 60) = 41
+    expect(p.streakCount).toBe(41);
+  });
+
+  it("streak counts ramp early: 0 at calm, ~10 at storm 0.1, 60 from storm 0.5 up, 0 interior", () => {
+    const dir = { x: 1, y: 0 };
+    expect(weatherParams(0.0, "field", false, dir).streakCount).toBe(0);
+    expect(weatherParams(0.02, "field", false, dir).streakCount).toBe(0);
+    expect(weatherParams(0.1, "field", false, dir).streakCount).toBe(10);
+    expect(weatherParams(0.5, "field", false, dir).streakCount).toBe(MAX_STREAKS);
+    expect(weatherParams(1, "field", false, dir).streakCount).toBe(MAX_STREAKS);
+    expect(weatherParams(1, "igloo_interior", false, dir).streakCount).toBe(0);
+    expect(weatherParams(0.35, "igloo_interior", false, dir).streakCount).toBe(0);
+    expect(weatherParams(0.35, "igloo_interior", false, dir).windX).toBe(0);
+    expect(weatherParams(0.35, "igloo_interior", false, dir).windY).toBe(0);
+    // reduced motion cuts counts to a quarter / 30%
+    const rm = weatherParams(0.35, "field", true, dir);
+    expect(rm.streakCount).toBe(Math.round(41 * 0.25));
+    expect(rm.snowCount).toBe(Math.round(weatherParams(0.35, "field", false, dir).snowCount * 0.3));
+  });
+
+  it("snow fall speed range is 32 → 105 px/s (light gravity bias under strong wind)", () => {
+    expect(weatherParams(0, "field", false).snowSpeed).toBeCloseTo(32, 9);
+    expect(weatherParams(1, "field", false).snowSpeed).toBeCloseTo(105, 9);
+  });
+});
+
+describe("approachIntent + directional storm feedback", () => {
+  const base: WeatherScene = {
+    phase: "field",
+    layout: { igloo: { x: 10, y: 10 }, iglooDist: 78 },
+    boss: null,
+    leg: 1,
+    legTime: 0,
+    penguins: [{ id: 1, x: 40, y: 10 } as never], // 30 tiles east of the igloo
+    interior: null,
+    inputs: {},
+  };
+  // Screen inputs that map exactly to ground directions:
+  // toward igloo = ground (-1, 0) → (-0.8944, -0.4472); away = (0.8944, 0.4472);
+  // sideways = ground (0, 1) → (-0.8944, 0.4472).
+  const TOWARD = { seq: 1, moveX: -0.894427, moveY: -0.447214, interact: false };
+  const AWAY = { seq: 1, moveX: 0.894427, moveY: 0.447214, interact: false };
+  const SIDEWAYS = { seq: 1, moveX: -0.894427, moveY: 0.447214, interact: false };
+
+  it("returns +1 walking straight toward the igloo and -1 walking straight away", () => {
+    expect(approachIntent({ ...base, inputs: { 1: TOWARD } }, [1])).toBeCloseTo(1, 3);
+    expect(approachIntent({ ...base, inputs: { 1: AWAY } }, [1])).toBeCloseTo(-1, 3);
+  });
+
+  it("returns 0 sideways, idle, below the input threshold, remote-only, off-field, or without inputs", () => {
+    expect(approachIntent({ ...base, inputs: { 1: SIDEWAYS } }, [1])).toBeCloseTo(0, 3);
+    expect(approachIntent({ ...base, inputs: { 1: { ...TOWARD, moveX: 0, moveY: 0 } } }, [1])).toBe(
+      0,
+    );
+    expect(
+      approachIntent({ ...base, inputs: { 1: { ...TOWARD, moveX: 0.05, moveY: 0 } } }, [1]),
+    ).toBe(0);
+    expect(approachIntent({ ...base, inputs: { 1: TOWARD } }, [2])).toBe(0);
+    expect(approachIntent({ ...base, phase: "boss", inputs: { 1: TOWARD } }, [1])).toBe(0);
+    expect(approachIntent({ ...base, phase: "collapse", inputs: { 1: TOWARD } }, [1])).toBe(0);
+    expect(approachIntent({ ...base, phase: "igloo_interior", inputs: { 1: TOWARD } }, [1])).toBe(
+      0,
+    );
+    expect(approachIntent({ ...base, inputs: undefined }, [1])).toBe(0);
+    expect(
+      approachIntent(
+        { ...base, penguins: [{ id: 1, x: 10, y: 10 } as never], inputs: { 1: TOWARD } },
+        [1],
+      ),
+    ).toBe(0);
+  });
+
+  it("averages weighted by input magnitude across local penguins (remote penguins ignored)", () => {
+    const scene: WeatherScene = {
+      ...base,
+      penguins: [
+        { id: 1, x: 40, y: 10 } as never,
+        { id: 2, x: 30, y: 10 } as never,
+        { id: 3, x: 5, y: 10 } as never,
+      ],
+      inputs: {
+        1: TOWARD, // weight 1, dot +1
+        2: { ...AWAY, moveX: AWAY.moveX * 0.4, moveY: AWAY.moveY * 0.4 }, // weight 0.4, dot -1
+        3: TOWARD, // not local
+      },
+    };
+    expect(approachIntent(scene, [1, 2])).toBeCloseTo((1 - 0.4) / 1.4, 3);
+  });
+
+  it("stormWithApproach: ±0.18, clamped 0.04..1, approach clamped to [-1, 1]", () => {
+    expect(APPROACH_STORM_DELTA).toBeCloseTo(0.18, 9);
+    expect(stormWithApproach(0.4, 1)).toBeCloseTo(0.22, 9);
+    expect(stormWithApproach(0.4, 0)).toBeCloseTo(0.4, 9);
+    expect(stormWithApproach(0.4, -1)).toBeCloseTo(0.58, 9);
+    expect(stormWithApproach(0.1, 1)).toBe(0.04);
+    expect(stormWithApproach(0.95, -1)).toBe(1);
+    expect(stormWithApproach(0.4, 5)).toBeCloseTo(0.22, 9);
+    expect(stormWithApproach(0.4, -9)).toBeCloseTo(0.58, 9);
+  });
+
+  it("smoothApproach eases at tau = 0.25 s and clamps to [-1, 1]", () => {
+    expect(APPROACH_TAU).toBeCloseTo(0.25, 9);
+    expect(smoothApproach(0, 1, 0.25)).toBeCloseTo(1 - Math.exp(-1), 6);
+    expect(smoothApproach(0, 1, 0)).toBe(0);
+    expect(smoothApproach(-0.5, 1, 1)).toBeCloseTo(1 - 1.5 * Math.exp(-4), 6);
+    expect(smoothApproach(0, 5, 1)).toBeCloseTo(1 - Math.exp(-4), 6);
+    expect(smoothApproach(0, -9, 1)).toBeCloseTo(-(1 - Math.exp(-4)), 6);
+    // converges toward the target
+    let v = 0;
+    for (let i = 0; i < 120; i++) v = smoothApproach(v, 0.8, 1 / 60);
+    expect(v).toBeCloseTo(0.8, 2);
+  });
+
+  it("weatherParams approach: approaching is calmer than retreating; default unchanged", () => {
+    const dir = { x: 0.6, y: 0.8 };
+    const toward = weatherParams(0.3, "field", false, dir, 1);
+    const neutral = weatherParams(0.3, "field", false, dir, 0);
+    const away = weatherParams(0.3, "field", false, dir, -1);
+    expect(toward.snowCount).toBeLessThan(neutral.snowCount);
+    expect(neutral.snowCount).toBeLessThan(away.snowCount);
+    expect(toward.streakCount).toBeLessThan(neutral.streakCount);
+    expect(neutral.streakCount).toBeLessThan(away.streakCount);
+    expect(toward.gradeAlpha).toBeLessThan(neutral.gradeAlpha);
+    expect(neutral.gradeAlpha).toBeLessThan(away.gradeAlpha);
+    expect(Math.hypot(toward.windX, toward.windY)).toBeLessThan(
+      Math.hypot(neutral.windX, neutral.windY),
+    );
+    expect(Math.hypot(neutral.windX, neutral.windY)).toBeLessThan(
+      Math.hypot(away.windX, away.windY),
+    );
+    expect(toward.snowSpeed).toBeLessThan(away.snowSpeed);
+    expect(toward.auroraAlpha).toBeGreaterThan(neutral.auroraAlpha);
+    expect(neutral.auroraAlpha).toBeGreaterThan(away.auroraAlpha);
+    expect(weatherParams(0.3, "field", false, dir)).toEqual(neutral);
+    // approaching keeps the wind direction (unit vector preserved)
+    const mt = Math.hypot(toward.windX, toward.windY);
+    expect(toward.windX / mt).toBeCloseTo(0.6, 3);
+    expect(toward.windY / mt).toBeCloseTo(0.8, 3);
+    // storm 0.3: toward 0.12 → 12–13 streaks; neutral 35; away 0.48 → 58 streaks
+    expect(neutral.streakCount).toBe(35); // round((0.30 - 0.02) / 0.48 * 60)
+    expect(toward.streakCount).toBeGreaterThanOrEqual(12);
+    expect(toward.streakCount).toBeLessThanOrEqual(13);
+    expect(away.streakCount).toBeGreaterThanOrEqual(57);
+    expect(away.streakCount).toBeLessThanOrEqual(58);
   });
 });
 

@@ -38,8 +38,9 @@ test.describe("landing screen", () => {
         ? "Left stick to move. Snowballs auto-aim and auto-throw."
         : "WASD or arrow keys. Snowballs auto-aim and auto-throw.",
     );
+    // "Reach the igloo" keeps the original sentence and appends the wind-compass hint.
     await expect(howCard.locator(".how-step", { hasText: "Reach the igloo" })).toContainText(
-      "The blizzard blows out from the hidden igloo — walk into the wind to its glowing door.",
+      "The blizzard blows out from the hidden igloo — walk into the wind to its glowing door. Follow the slanting snow and your scarf.",
     );
     await expect(howCard.locator(".how-step", { hasText: "Pick 1 of 3" })).toContainText(
       "Choose an offer inside, then step onto the exit mat to leave.",

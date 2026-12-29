@@ -10,6 +10,7 @@ import {
   teleportToDoor,
   test,
   useCompactViewport,
+  visibleTestIds,
   waitForUi,
 } from "./helpers/icicle";
 
@@ -115,11 +116,24 @@ test.describe("interior exit countdown + strict majority reset (desktop)", () =>
     await expect(transition).toContainText("Everyone's in — off we go!");
     await expect(transition).toHaveAttribute("data-celebrate", "true");
     await expect(page.getByTestId("exit-banner")).toHaveCount(0);
+    expect(await visibleTestIds(page)).not.toContain("wind-tutorial");
 
     // Skip the collapse animation → leg 2 field with all 3 penguins.
     await setSpeed(page, 1);
     await skipCollapse(page);
     await waitForUi(page, "ui.phase === 'field' && ui.leg === 2 && ui.igloosReached === 1");
+
+    // Legs 2–3 use the shorter 5 s tutorial window: visible at leg start with data-leg="2",
+    // then unmounted once legTime passes 5 s, leaving only the canvas + controls.
+    const wind = page.getByTestId("wind-tutorial");
+    await expect(wind).toBeVisible();
+    await expect(wind).toHaveAttribute("data-leg", "2");
+    await expect(wind).toContainText("Waddle INTO the wind");
+    await setSpeed(page, 8);
+    await waitForUi(page, "state.legTime > 5.2 && ui.hud.windTutorial === null", null, 8000);
+    await setSpeed(page, 1);
+    await expect(wind).toHaveCount(0);
+    expect(await visibleTestIds(page)).toEqual(["game-canvas", "mute-toggle", "pause-button"]);
   });
 
   test("2 penguins: one on the mat is NOT a majority (no countdown); both in exits instantly", async ({
@@ -190,6 +204,7 @@ test.describe("interior exit countdown + strict majority reset (desktop)", () =>
     await expect(transition).toContainText("The wind tears the igloo apart");
     await expect(transition).toContainText("Walk into the wind — the next igloo waits upwind.");
     await expect(transition).not.toContainText("Everyone's in");
+    await expect(page.getByTestId("wind-tutorial")).toHaveCount(0);
 
     // Resume, skip collapse → leg 2 with everyone moved along, no faint/frostbite.
     await setSpeed(page, 1);

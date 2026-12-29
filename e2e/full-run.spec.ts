@@ -320,6 +320,10 @@ test.describe("full run via debug hooks (desktop)", () => {
     expect(uiFresh.localIds).toEqual([1, 2]);
     expect(uiFresh.bossHp).toBeNull();
     expect(uiFresh.hud.boss).toBeNull();
+    // A fresh run re-arms the leg-1 wind tutorial on the field.
+    const wind = page.getByTestId("wind-tutorial");
+    await expect(wind).toBeVisible();
+    await expect(wind).toHaveAttribute("data-leg", "1");
     await waitForUi(page, `state.tick > ${fresh.tick + 3}`);
 
     // --- Second wipe → results → Back to lobby with the same party.

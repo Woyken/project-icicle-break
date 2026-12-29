@@ -230,10 +230,78 @@ function BossBarView() {
   );
 }
 
+/**
+ * Leg-start wind tutorial: the wind is the compass. A chunky arrow points from
+ * the local penguins toward the igloo in screen-projected space, while gust
+ * streaks flow the opposite way (the blizzard blows OUT from the igloo).
+ * Mounted only while the HUD model says it is visible (field, opening seconds,
+ * > 9 tiles from the igloo, not paused) — no residual element once it expires.
+ */
+function WindTutorialView() {
+  return (
+    <Show when={hud().windTutorial}>
+      {(wind) => {
+        const degrees = () => (wind().angleRad * 180) / Math.PI;
+        const arrowDeg = () => degrees().toFixed(2);
+        const gustDeg = () => (degrees() + 180).toFixed(2);
+        return (
+          <aside
+            class="wind-tutorial"
+            data-testid="wind-tutorial"
+            data-leg={wind().leg}
+            data-angle={arrowDeg()}
+            data-angle-rad={wind().angleRad.toFixed(4)}
+            data-gust-angle={gustDeg()}
+            role="status"
+            aria-live="polite"
+          >
+            <div class="wind-compass" aria-hidden="true">
+              <div class="wind-compass-ring" />
+              <div class="wind-arrow" style={{ transform: `rotate(${arrowDeg()}deg)` }}>
+                <svg viewBox="-16 -16 32 32" width="30" height="30" aria-hidden="true">
+                  <path d="M-12 0 H6" stroke="#060a1c" stroke-width="8.5" stroke-linecap="square" />
+                  <path d="M-12 0 H6" stroke="#ffe08a" stroke-width="4.5" stroke-linecap="square" />
+                  <path
+                    d="M3 -9.5 L15.5 0 L3 9.5 Z"
+                    fill="#ffb347"
+                    stroke="#060a1c"
+                    stroke-width="2.6"
+                    stroke-linejoin="miter"
+                  />
+                </svg>
+              </div>
+            </div>
+            <div class="wind-copy">
+              <div class="wind-title-row">
+                <span class="wind-title">Waddle INTO the wind</span>
+                <span
+                  class="wind-gusts"
+                  aria-hidden="true"
+                  data-gust-deg={gustDeg()}
+                  style={{ transform: `rotate(${gustDeg()}deg)` }}
+                >
+                  <i />
+                  <i />
+                  <i />
+                </span>
+                <span class="wind-legend">arrow = igloo</span>
+              </div>
+              <span class="wind-detail">
+                The blizzard blows OUT from the igloo — waddle upwind, toward the arrow!
+              </span>
+            </div>
+          </aside>
+        );
+      }}
+    </Show>
+  );
+}
+
 /** In-game DOM overlay layer: contextual HUD only (no cold bars, no inventory strip). */
 export default function Hud() {
   return (
     <div class="hud-layer">
+      <WindTutorialView />
       <BossBarView />
       <ExitBannerView />
       <TransitionBannerView />

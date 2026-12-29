@@ -35,7 +35,7 @@ const HOW_TO: readonly HowStep[] = [
     tone: "violet",
     title: "Reach the igloo",
     text: () =>
-      "The blizzard blows out from the hidden igloo — walk into the wind to its glowing door.",
+      "The blizzard blows out from the hidden igloo — walk into the wind to its glowing door. Follow the slanting snow and your scarf.",
   },
   {
     icon: "🎁",

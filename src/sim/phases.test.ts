@@ -15,6 +15,7 @@ import {
   PENGUIN_RADIUS,
   ROOM_CHEST,
   ROOM_CHEST_SPAWN,
+  ROOM_EXIT,
 } from "./constants";
 import { createRun, fieldChestsFor } from "./createRun";
 import { emitEvent } from "./events";
@@ -241,8 +242,21 @@ describe("enterIgloo", () => {
       expect(p.icicleCooldown).toBe(0);
       expect(p.knockX).toBe(0);
       expect(p.knockY).toBe(0);
-      expect(p.x).toBeCloseTo(state.interior!.mats[p.id]!.x, 10);
-      expect(p.y).toBeCloseTo(state.interior!.mats[p.id]!.y, 10);
+      // Arrives on the bottom entry spot and faces the room interior (its mat/offers).
+      const spot = state.interior!.entrySpots[p.id]!;
+      expect(spot).toBeDefined();
+      expect(p.x).toBeCloseTo(spot.x, 10);
+      expect(p.y).toBeCloseTo(spot.y, 10);
+      const mat = state.interior!.mats[p.id]!;
+      const facing = normalize(mat.x - spot.x, mat.y - spot.y);
+      expect(p.facingX).toBeCloseTo(facing.x, 9);
+      expect(p.facingY).toBeCloseTo(facing.y, 9);
+      // Entry is on the bottom half, exit on the top half of the room.
+      expect(spot.y).toBeGreaterThan(state.interior!.height / 2);
+      expect(state.interior!.exit).toEqual({ ...ROOM_EXIT });
+      expect(state.interior!.exit.y + state.interior!.exit.h).toBeLessThan(
+        state.interior!.height / 2,
+      );
     }
   });
 
@@ -307,8 +321,9 @@ describe("enterIgloo", () => {
       expect(p.maxHeat).toBe(75);
       expect(p.heat).toBe(75);
       expect(p.thawUsed).toBe(false);
-      expect(p.x).toBeCloseTo(state.interior!.mats[p.id]!.x, 10);
-      expect(p.y).toBeCloseTo(state.interior!.mats[p.id]!.y, 10);
+      const spot = state.interior!.entrySpots[p.id]!;
+      expect(p.x).toBeCloseTo(spot.x, 10);
+      expect(p.y).toBeCloseTo(spot.y, 10);
     }
   });
 
@@ -516,8 +531,8 @@ describe("updateInteriorExit", () => {
     p1.y = ec.y;
     p2.x = ec.x + 0.2;
     p2.y = ec.y;
-    p3.x = 2;
-    p3.y = 2;
+    p3.x = 8;
+    p3.y = 8;
     expect(isInExitZone(state.interior!, p3.x, p3.y)).toBe(false);
     expect(isInExitZone(state.interior!, p1.x, p1.y)).toBe(true);
 
@@ -570,10 +585,10 @@ describe("updateInteriorExit", () => {
     p1.y = ec.y;
     p2.x = ec.x;
     p2.y = ec.y;
-    p3.x = 2;
-    p3.y = 2;
-    p4.x = 2;
-    p4.y = 2;
+    p3.x = 8;
+    p3.y = 8;
+    p4.x = 8;
+    p4.y = 8;
 
     for (let i = 0; i < 120; i++) {
       const events: SimEvent[] = [];
@@ -606,8 +621,8 @@ describe("updateInteriorExit", () => {
     p1.y = ec.y;
     p2.x = ec.x;
     p2.y = ec.y;
-    p3.x = 2;
-    p3.y = 2;
+    p3.x = 8;
+    p3.y = 8;
 
     const before: SimEvent[] = [];
     for (let i = 0; i < 45; i++) updateInteriorExit(state, DT, before);
@@ -618,8 +633,8 @@ describe("updateInteriorExit", () => {
     expect(tickedBefore[0]).toBe(10);
 
     // One of the two leaves the exit zone: 1 of 3 is no longer a majority.
-    p2.x = 2;
-    p2.y = 2;
+    p2.x = 8;
+    p2.y = 8;
     const breakEvents: SimEvent[] = [];
     updateInteriorExit(state, DT, breakEvents);
     expect(breakEvents).toHaveLength(0);
@@ -669,8 +684,8 @@ describe("updateInteriorExit", () => {
     p1.y = ec.y;
     p2.x = ec.x;
     p2.y = ec.y;
-    p3.x = 2;
-    p3.y = 2;
+    p3.x = 8;
+    p3.y = 8;
     for (let i = 0; i < 60; i++) updateInteriorExit(state, DT, []);
     expect(state.interior!.exitRunning).toBe(true);
     expect(state.interior!.exitTimer).toBeLessThan(9.1);
@@ -695,8 +710,8 @@ describe("updateInteriorExit", () => {
     p1.y = ec.y;
     p2.x = ec.x;
     p2.y = ec.y;
-    p3.x = 2;
-    p3.y = 2;
+    p3.x = 8;
+    p3.y = 8;
     p3.heat = 5;
     let guard = 0;
     while (state.phase === "igloo_interior" && guard++ < 400) updateInteriorExit(state, DT, []);

@@ -17,6 +17,7 @@ import {
   test,
   useCompactViewport,
   visibleTestIds,
+  waitForCanvasPainted,
   waitForUi,
 } from "./helpers/icicle";
 
@@ -52,6 +53,11 @@ test.describe("igloo interior: offers, item card, chest, swap, exit (desktop)", 
     const uiIn = await getUi(page);
     expect(uiIn.party.map((m) => m.name)).toEqual(["Pip"]);
     expect(uiIn.localIds).toEqual([1]);
+    // Field-only onboarding is gone in the interior, and the enter transition keeps the
+    // canvas painted (snapshot → bloom → interior reveal, no blank frame).
+    await expect(page.getByTestId("wind-tutorial")).toHaveCount(0);
+    expect(uiIn.hud.windTutorial).toBeNull();
+    await waitForCanvasPainted(page);
 
     // Offer banner: "Igloo 1/3 found — pick ONE offer in front of you".
     const exitBanner = page.getByTestId("exit-banner");
@@ -119,10 +125,44 @@ test.describe("igloo interior: offers, item card, chest, swap, exit (desktop)", 
     const chest = room.chests[0]!;
     expect(chest.kind).toBe("interior");
     expect(chest.opened).toBe(false);
+    expect(chest.x).toBeCloseTo(8, 6);
+    expect(chest.y).toBeCloseTo(0.95, 6);
 
-    // Standing on the spawn mat, no offer is in inspect range → no item card.
-    const pipAtMat = (await penguins(page))[0]!;
-    expect(Math.hypot(pipAtMat.x - mat.x, pipAtMat.y - mat.y)).toBeLessThan(1e-6);
+    // Room flow: entry mat on the bottom side (11.8, 9.3, r 1.6), exit rect at the top
+    // (1.5, 2.0, 2.4×1.4 → centre 2.7, 2.7); the offer mats stay mid-room.
+    expect(room.width).toBe(16);
+    expect(room.height).toBe(11);
+    expect(room.entry.x).toBeCloseTo(11.8, 6);
+    expect(room.entry.y).toBeCloseTo(9.3, 6);
+    expect(room.entry.radius).toBeCloseTo(1.6, 6);
+    expect(room.entry.y).toBeGreaterThan(room.height / 2);
+    const entrySpot = room.entrySpots["1"]!;
+    expect(entrySpot.x).toBeCloseTo(room.entry.x, 6);
+    expect(entrySpot.y).toBeCloseTo(room.entry.y, 6);
+    expect(entrySpot.y).toBeGreaterThan(room.height / 2);
+    expect(mat.y).toBeGreaterThan(room.height * 0.3);
+    expect(mat.y).toBeLessThan(room.height * 0.6);
+    expect(room.exit.x).toBeCloseTo(1.5, 6);
+    expect(room.exit.y).toBeCloseTo(2.0, 6);
+    expect(room.exit.w).toBeCloseTo(2.4, 6);
+    expect(room.exit.h).toBeCloseTo(1.4, 6);
+    expect(room.exit.y + room.exit.h).toBeLessThan(room.height / 2);
+    expect(room.exit.x + room.exit.w / 2).toBeCloseTo(2.7, 6);
+    expect(room.exit.y + room.exit.h / 2).toBeCloseTo(2.7, 6);
+
+    // The penguin arrives on the bottom entry spot (not on its offer mat), facing mid-room.
+    // No offer is in inspect range from there → no item card / prompt.
+    const pipAtEntry = (await penguins(page))[0]!;
+    expect(Math.hypot(pipAtEntry.x - entrySpot.x, pipAtEntry.y - entrySpot.y)).toBeLessThan(1e-6);
+    expect(pipAtEntry.y).toBeGreaterThan(room.height / 2);
+    expect(Math.hypot(pipAtEntry.x - mat.x, pipAtEntry.y - mat.y)).toBeGreaterThan(1);
+    const toMatX = mat.x - entrySpot.x;
+    const toMatY = mat.y - entrySpot.y;
+    const toMatLen = Math.hypot(toMatX, toMatY);
+    expect(
+      pipAtEntry.facingX * (toMatX / toMatLen) + pipAtEntry.facingY * (toMatY / toMatLen),
+      "penguin should face into the room toward its mat",
+    ).toBeGreaterThan(0.99);
     expect(await visibleTestIds(page)).not.toContain("item-card");
     await expect(page.getByTestId("item-card")).toHaveCount(0);
     await expect(page.getByTestId("prompt")).toHaveCount(0);
@@ -292,11 +332,19 @@ test.describe("igloo interior: offers, item card, chest, swap, exit (desktop)", 
     await expect(banner).toContainText("Everyone's in — off we go!");
     await expect(banner).toHaveAttribute("data-celebrate", "true");
     await expect(page.getByTestId("exit-banner")).toHaveCount(0);
+    // Wind tutorial stays unmounted through the exit transition; the canvas keeps painting.
+    await expect(page.getByTestId("wind-tutorial")).toHaveCount(0);
+    expect((await getUi(page)).hud.windTutorial).toBeNull();
+    await waitForCanvasPainted(page);
 
     // --- skipCollapse → field leg 2, gear preserved, heat refilled.
     await setSpeed(page, 1);
     await skipCollapse(page);
     await waitForUi(page, "ui.phase === 'field' && ui.leg === 2");
+    // Leg 2 opens with the later-leg wind tutorial (5 s window, data-leg="2").
+    const wind = page.getByTestId("wind-tutorial");
+    await expect(wind).toBeVisible();
+    await expect(wind).toHaveAttribute("data-leg", "2");
     const ui2 = await getUi(page);
     expect(ui2.igloosReached).toBe(1);
     expect(ui2.leg).toBe(2);

@@ -9,7 +9,7 @@
  * (`cameraMath.ts`, `weatherMath.ts`) so it can be unit tested.
  */
 
-import { Application, Container, Graphics, Sprite, Text, Texture } from "pixi.js";
+import { Application, Container, Graphics, Rectangle, Sprite, Text, Texture } from "pixi.js";
 import {
   BOSS_ARENA_RADIUS,
   BOSS_INTRO_TIME,
@@ -22,7 +22,7 @@ import {
   THAW_TIME,
 } from "../sim/constants";
 import { ITEM_BY_ID } from "../sim/items";
-import { clamp, TAU } from "../sim/math";
+import { clamp, lerp, TAU } from "../sim/math";
 import type {
   BossState,
   Penguin,
@@ -48,9 +48,19 @@ import {
   smoothCamera,
   teammateIndicator,
   visibleGroundRect,
+  worldToScreen,
   type CameraPose,
   type CameraState,
 } from "./cameraMath";
+import {
+  exitFocusWorld,
+  interiorEntryPose,
+  roomFitPose,
+  sampleEnterTransition,
+  sampleExitTransition,
+  snapshotSpritePose,
+  type InteriorGeometry,
+} from "./interiorTransitionMath";
 import { groundToScreen } from "./iso";
 import {
   mulberry32,
@@ -62,12 +72,15 @@ import {
 } from "./stageFx";
 import { TextureStore } from "./stageTextures";
 import {
+  APPROACH_STORM_DELTA,
+  approachIntent,
   collapseProgress,
   coldHeatFraction,
   coldStageOf,
   coldVisualFor,
   pickPenguinFrameKey,
   sceneStormFactor,
+  smoothApproach,
   weatherParams,
   windDirection,
   type ColdStage,
@@ -90,6 +103,27 @@ export interface PixiStage {
 }
 
 type StageMode = "field" | "interior" | "collapse" | "boss" | "results";
+
+interface StageTransition {
+  kind: "enter" | "exit";
+  /** Real seconds elapsed since the phase change (independent of sim speed/pause). */
+  elapsed: number;
+  /** Snapshot focus point in pane CSS px (igloo dome for enter, top exit mat for exit). */
+  focusX: number;
+  focusY: number;
+  /** Interior geometry captured at the phase change (survives interior → collapse). */
+  geo: InteriorGeometry;
+  hasSnapshot: boolean;
+}
+
+interface GlitterSeed {
+  angle: number;
+  dist: number;
+  size: number;
+  phase: number;
+  spin: number;
+  color: number;
+}
 
 const GEAR_ORDER = ["body", "feet", "hands", "neck", "head"] as const;
 const SET_GLOW: Record<string, number> = {
@@ -238,6 +272,8 @@ interface PenguinView {
   ring: Sprite;
   /** Small ice-crystal cluster growing at the feet (freezing → critical). */
   crystals: Container;
+  /** Wind-blown scarf tails streaming downwind from the neck (behind the body). */
+  scarf: Graphics;
   rig: Container;
   body: Sprite;
   gear: Sprite[];
@@ -252,6 +288,7 @@ interface PenguinView {
   lastY: number;
   moving: number;
   breathTimer: number;
+  windSprayTimer: number;
   frameKey: string;
 }
 
@@ -373,11 +410,28 @@ interface SceneObjects {
   frontLayer: Container;
   blizzardGfx: Graphics;
   weather: WeatherSystem;
+  /** Subtle warm additive glow pulse while the party walks toward the igloo. */
+  warmGlow: Sprite;
   bgSprite: Sprite;
   gradeSprite: Sprite;
   flashSprite: Sprite;
   indicatorLayer: Container;
   indicatorSlots: IndicatorSlot[];
+  /** Screen-space transition overlay (exterior/interior snapshot, wash, bloom, glitter). */
+  transitionLayer: Container;
+  snapSprite: Sprite;
+  snapTexture: Texture | null;
+  washSprite: Sprite;
+  bloomSprite: Sprite;
+  glitterSprites: Sprite[];
+  glitterSeeds: GlitterSeed[];
+  /** Interior mat glows animated in animateStatic (exit warm, entry teal + rose). */
+  interiorExitGlow: Sprite | null;
+  interiorExitGlowWarm: Sprite | null;
+  interiorEntryGlow: Sprite | null;
+  interiorEntryGlowRose: Sprite | null;
+  entryMotesTimer: number;
+  exitMotesTimer: number;
   fieldTiles: Sprite[];
   activeFieldTiles: number;
   tilesMode: "none" | "field" | "room";
@@ -552,6 +606,12 @@ export function createPixiStage(host: HTMLElement): PixiStage {
   let flash = 0;
   let flashColor = 0xcfe8ff;
   let surge = 0;
+  /** Smoothed directional approach feedback (-1 retreating … +1 walking toward the igloo). */
+  let approachBias = 0;
+  /** Active enter/exit transition, or null. */
+  let transition: StageTransition | null = null;
+  /** Last known interior geometry (kept after interior → collapse clears state.interior). */
+  let lastInteriorGeo: InteriorGeometry | null = null;
 
   const tex = (key: string): Texture => store.get(key);
 
@@ -672,6 +732,16 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     frontLayer.addChild(blizzardGfx);
     world.addChild(frontLayer);
 
+    // Very subtle warm additive pulse while walking toward the igloo (sits below weather so
+    // snowflakes stay crisp); stays near-invisible at rest.
+    const warmGlow = new Sprite(store.glow);
+    warmGlow.anchor.set(0.5, 0.5);
+    warmGlow.blendMode = "add";
+    warmGlow.tint = 0xffc27a;
+    warmGlow.alpha = 0;
+    warmGlow.visible = false;
+    stage.addChild(warmGlow);
+
     const weather = new WeatherSystem(store.flake, store.streak);
     stage.addChild(weather.container);
 
@@ -695,6 +765,48 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       root.addChild(g);
       indicatorLayer.addChild(root);
       indicatorSlots.push({ root, g });
+    }
+
+    // Screen-space transition overlay (topmost): snapshot → additive bloom → icy wash → glitter.
+    const transitionLayer = new Container();
+    transitionLayer.visible = false;
+    stage.addChild(transitionLayer);
+    const snapSprite = new Sprite(store.white);
+    snapSprite.anchor.set(0.5, 0.5);
+    snapSprite.visible = false;
+    transitionLayer.addChild(snapSprite);
+    const bloomSprite = new Sprite(store.glow);
+    bloomSprite.anchor.set(0.5, 0.5);
+    bloomSprite.blendMode = "add";
+    bloomSprite.tint = 0xdff3ff;
+    bloomSprite.visible = false;
+    transitionLayer.addChild(bloomSprite);
+    const washSprite = new Sprite(store.white);
+    washSprite.anchor.set(0.5, 0.5);
+    washSprite.tint = 0xe4f1ff;
+    washSprite.visible = false;
+    transitionLayer.addChild(washSprite);
+    const glitterSprites: Sprite[] = [];
+    const glitterSeeds: GlitterSeed[] = [];
+    {
+      const gr = mulberry32(0x9e3779b9);
+      for (let i = 0; i < 18; i++) {
+        const gs = new Sprite(store.star);
+        gs.anchor.set(0.5, 0.5);
+        gs.blendMode = "add";
+        gs.visible = false;
+        transitionLayer.addChild(gs);
+        glitterSprites.push(gs);
+        const roll = gr();
+        glitterSeeds.push({
+          angle: gr() * TAU,
+          dist: 0.42 + gr() * 0.7,
+          size: 0.5 + gr() * 0.7,
+          phase: gr() * TAU,
+          spin: (gr() * 2 - 1) * 3,
+          color: roll < 0.5 ? 0xffffff : roll < 0.78 ? 0xcff4ff : 0xffe6b0,
+        });
+      }
     }
 
     const sc: SceneObjects = {
@@ -721,11 +833,25 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       frontLayer,
       blizzardGfx,
       weather,
+      warmGlow,
       bgSprite,
       gradeSprite,
       flashSprite,
       indicatorLayer,
       indicatorSlots,
+      transitionLayer,
+      snapSprite,
+      snapTexture: null,
+      washSprite,
+      bloomSprite,
+      glitterSprites,
+      glitterSeeds,
+      interiorExitGlow: null,
+      interiorExitGlowWarm: null,
+      interiorEntryGlow: null,
+      interiorEntryGlowRose: null,
+      entryMotesTimer: 0.1,
+      exitMotesTimer: 0.3,
       fieldTiles: [],
       activeFieldTiles: 0,
       tilesMode: "none",
@@ -819,6 +945,10 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     sc.entryRing = null;
     sc.entryGlow = null;
     sc.iglooRoot = null;
+    sc.interiorExitGlow = null;
+    sc.interiorExitGlowWarm = null;
+    sc.interiorEntryGlow = null;
+    sc.interiorEntryGlowRose = null;
   }
 
   function clearDeco(sc: SceneObjects): void {
@@ -1122,16 +1252,66 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       sp.alpha = 0.96;
       sc.decoLayer.addChild(sp);
     }
-    // Exit door mat with a pulsing teal glow.
+    // TOP exit mat: warm gold/orange glow, rotated 180° so the arrow points up/out toward the
+    // top wall. Its glow pulses harder while the party gathers / the countdown is running.
     {
       const exit = interior.exit;
-      const ex = exit.x + exit.w / 2;
-      const ey = exit.y + exit.h / 2;
-      const p = groundToScreen(ex, ey);
-      addFlickerGlow(sc, sc.decoLayer, 0x7fe8ff, 0.3, 0.1, p.x, p.y, 1.85, 1.0, 2.1, 0.4);
+      const p = groundToScreen(exit.x + exit.w / 2, exit.y + exit.h / 2);
+      const halo = new Sprite(store.glow);
+      halo.anchor.set(0.5, 0.5);
+      halo.blendMode = "add";
+      halo.tint = 0xffb347;
+      halo.position.set(p.x, p.y - 2);
+      halo.scale.set(2.05, 1.2);
+      halo.alpha = 0.36;
+      sc.decoLayer.addChild(halo);
+      sc.interiorExitGlow = halo;
+      const warm = new Sprite(store.glow);
+      warm.anchor.set(0.5, 0.5);
+      warm.blendMode = "add";
+      warm.tint = 0xffe08a;
+      warm.position.set(p.x, p.y - 2);
+      warm.scale.set(1.0, 0.58);
+      warm.alpha = 0.32;
+      sc.decoLayer.addChild(warm);
+      sc.interiorExitGlowWarm = warm;
       const dm = new Sprite(tex("door_mat"));
       applyKey(dm, "door_mat");
       dm.position.set(p.x, p.y);
+      dm.rotation = Math.PI;
+      dm.scale.set(1.22);
+      dm.tint = 0xffe6b6;
+      sc.decoLayer.addChild(dm);
+    }
+    // BOTTOM entry mat: friendly teal + rose glow, rotated 180° so the arrow points inward/up
+    // into the room. Marks where the party came in.
+    {
+      const entry = interior.entry;
+      const p = groundToScreen(entry.x, entry.y);
+      const halo = new Sprite(store.glow);
+      halo.anchor.set(0.5, 0.5);
+      halo.blendMode = "add";
+      halo.tint = 0x5fe8d8;
+      halo.position.set(p.x, p.y - 2);
+      halo.scale.set(2.3, 1.35);
+      halo.alpha = 0.3;
+      sc.decoLayer.addChild(halo);
+      sc.interiorEntryGlow = halo;
+      const rose = new Sprite(store.glow);
+      rose.anchor.set(0.5, 0.5);
+      rose.blendMode = "add";
+      rose.tint = 0xff9ad6;
+      rose.position.set(p.x, p.y - 2);
+      rose.scale.set(1.15, 0.65);
+      rose.alpha = 0.2;
+      sc.decoLayer.addChild(rose);
+      sc.interiorEntryGlowRose = rose;
+      const dm = new Sprite(tex("door_mat"));
+      applyKey(dm, "door_mat");
+      dm.position.set(p.x, p.y);
+      dm.rotation = Math.PI;
+      dm.scale.set(1.22);
+      dm.tint = 0xbef4ee;
       sc.decoLayer.addChild(dm);
     }
     // Back walls along the two far edges of the room (each panel spans 2 tiles).
@@ -1150,14 +1330,16 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     }
     if (lastY + 1 < h) addWall(-0.12, h - 0.5);
 
-    // Cosy lanterns: corners + flanking the exit mat.
+    // Cosy lanterns: corners, flanking the top exit mat (warm) and the bottom entry mat (cool).
     const lanternSpots: [number, number][] = [
       [0.85, 0.85],
       [w - 0.85, 0.85],
       [0.85, h - 0.85],
       [w - 0.85, h - 0.85],
-      [exitLeft(interior.exit.x) - 0.55, h - 1.85],
-      [exitRight(interior.exit.x + interior.exit.w) + 0.55, h - 1.85],
+      [1.0, 4.5],
+      [3.95, 4.5],
+      [9.85, 10.02],
+      [13.8, 10.02],
     ];
     for (let i = 0; i < lanternSpots.length; i++) {
       const spot = lanternSpots[i];
@@ -1172,7 +1354,8 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       const glow = new Sprite(store.glow);
       glow.anchor.set(0.5, 0.5);
       glow.blendMode = "add";
-      glow.tint = 0xffc46b;
+      // The last two lanterns flank the bottom entry mat with a cooler teal-rose light.
+      glow.tint = i >= 6 ? 0x9ff0e8 : 0xffc46b;
       glow.position.set(0, -30);
       glow.scale.set(0.95, 0.95);
       glow.alpha = 0.4;
@@ -1189,13 +1372,6 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       c.addChild(sp);
       addStaticProp(sc, c, spot[0], spot[1], 0.01);
     }
-  }
-
-  function exitLeft(x: number): number {
-    return x;
-  }
-  function exitRight(x: number): number {
-    return x;
   }
 
   function computeCorridor(
@@ -1391,6 +1567,102 @@ export function createPixiStage(host: HTMLElement): PixiStage {
         0.4 * Math.sin(animTime * fl.speed * 1.73 + fl.phase * 2.3);
       fl.sprite.alpha = Math.max(0, fl.base + fl.amp * wobble);
     }
+
+    // Interior mats: top exit mat glows warmer/stronger as penguins gather & the countdown
+    // runs; bottom entry mat softly pulses teal/rose with rising sparkles.
+    if (mode === "interior" && state.interior) {
+      const interior = state.interior;
+      const ex = interior.exit;
+      let inExit = 0;
+      for (const p of state.penguins) {
+        if (p.x >= ex.x && p.x <= ex.x + ex.w && p.y >= ex.y && p.y <= ex.y + ex.h) inExit++;
+      }
+      const ratio = state.penguins.length > 0 ? inExit / state.penguins.length : 0;
+      const running = interior.exitRunning ? 1 : 0;
+      const boost = clamp(ratio + running * 0.6, 0, 1.6);
+      const pulse = 0.5 + 0.5 * Math.sin(animTime * (3 + 2.5 * ratio));
+      if (sc.interiorExitGlow) {
+        sc.interiorExitGlow.alpha = clamp(0.3 + 0.22 * boost + 0.1 * pulse, 0, 0.92);
+        sc.interiorExitGlow.scale.set(2.05 + 0.35 * boost + 0.12 * pulse, 1.2 + 0.22 * boost);
+      }
+      if (sc.interiorExitGlowWarm) {
+        sc.interiorExitGlowWarm.alpha = clamp(0.28 + 0.3 * boost + 0.12 * pulse, 0, 0.95);
+        sc.interiorExitGlowWarm.scale.set(1.0 + 0.2 * boost + 0.08 * pulse, 0.58 + 0.1 * boost);
+      }
+      if (sc.interiorEntryGlow) {
+        const ep = 0.5 + 0.5 * Math.sin(animTime * 2.4 + 0.6);
+        sc.interiorEntryGlow.alpha = 0.24 + 0.12 * ep;
+        sc.interiorEntryGlow.scale.set(2.25 + 0.12 * ep, 1.32 + 0.08 * ep);
+      }
+      if (sc.interiorEntryGlowRose) {
+        const rp = 0.5 + 0.5 * Math.sin(animTime * 2.0 + 2.1);
+        sc.interiorEntryGlowRose.alpha = 0.16 + 0.12 * rp;
+      }
+      if (dt > 0) {
+        sc.entryMotesTimer -= dt;
+        let guard = 0;
+        while (sc.entryMotesTimer <= 0 && guard++ < 4) {
+          sc.entryMotesTimer += 0.17;
+          const a = fxRng() * TAU;
+          const r = Math.sqrt(fxRng()) * 1.15;
+          const gp = groundToScreen(
+            interior.entry.x + Math.cos(a) * r,
+            interior.entry.y + Math.sin(a) * r * 0.8,
+          );
+          sc.particles.emit({
+            x: gp.x,
+            y: gp.y - 8,
+            count: 1,
+            colors: [0x8ff7e4, 0xffb8e6, 0xffffff],
+            speedMin: 12,
+            speedMax: 30,
+            angle: -Math.PI / 2,
+            spread: 0.5,
+            lifeMin: 0.9,
+            lifeMax: 1.6,
+            sizeMin: 0.22,
+            sizeMax: 0.42,
+            gravity: -12,
+            drag: 0.6,
+            texture: "star",
+            additive: true,
+            alpha: 0.85,
+            spin: 2.2,
+          });
+        }
+        sc.exitMotesTimer -= dt;
+        guard = 0;
+        const interval = running ? 0.09 : 0.2;
+        while (sc.exitMotesTimer <= 0 && guard++ < 5) {
+          sc.exitMotesTimer += interval;
+          const gp = groundToScreen(
+            ex.x + ex.w * (0.18 + 0.64 * fxRng()),
+            ex.y + ex.h * (0.28 + 0.5 * fxRng()),
+          );
+          sc.particles.emit({
+            x: gp.x,
+            y: gp.y - 4,
+            count: 1,
+            colors: [0xffe08a, 0xffb347, 0xffffff],
+            speedMin: 14,
+            speedMax: 34,
+            angle: -Math.PI / 2,
+            spread: 0.45,
+            lifeMin: 0.8,
+            lifeMax: 1.4,
+            sizeMin: 0.22,
+            sizeMax: 0.4,
+            gravity: -10,
+            drag: 0.6,
+            texture: "dot",
+            additive: true,
+            alpha: 0.85,
+            grow: 0.5,
+          });
+        }
+      }
+    }
+
     if (sc.entryRing && sc.entryGlow) {
       const pulse = 0.5 + 0.5 * Math.sin(animTime * 4.2);
       const tint = mixColor(FIRE, 0x7ff5e6, pulse);
@@ -1670,7 +1942,11 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     });
     label.position.set(0, -84);
 
-    root.addChild(halo, shadow, ring, crystals, rig, marker, thaw, label);
+    // Wind-blown scarf tails (redrawn each frame behind the body when wind is active).
+    const scarf = new Graphics();
+    scarf.visible = false;
+
+    root.addChild(halo, shadow, ring, crystals, scarf, rig, marker, thaw, label);
     sc.propsLayer.addChild(root);
 
     return {
@@ -1679,6 +1955,7 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       shadow,
       ring,
       crystals,
+      scarf,
       rig,
       body,
       gear,
@@ -1693,6 +1970,7 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       lastY: p.y,
       moving: 0,
       breathTimer: 0.25 + (p.id % 5) * 0.17,
+      windSprayTimer: 0.04 + (p.id % 5) * 0.06,
       frameKey: "penguin_idle_0",
     };
   }
@@ -1704,6 +1982,7 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     dt: number,
     localSet: Set<number>,
     mode: StageMode,
+    wparams: WeatherParams,
   ): void {
     const seen = new Set<number>();
     const byId = new Map<number, Penguin>();
@@ -1712,6 +1991,15 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     // In the boss fight all penguins draw above the boss, adds and props so the local player
     // (accent ring + name) never disappears behind Big Frost.
     const zBoost = mode === "boss" ? 1000 : 0;
+    // Wind tells (scarf tails, foot spray, breath) are active whenever the wind is non-zero
+    // (interior wind = 0 → all off; field wind = igloo → players).
+    const windMag = Math.hypot(wparams.windX, wparams.windY);
+    const windActive = windMag >= 20;
+    const windAngle = Math.atan2(wparams.windY, wparams.windX);
+    const windUx = windActive ? wparams.windX / windMag : 0.894;
+    const windUy = windActive ? wparams.windY / windMag : 0.447;
+    const windNorm = clamp(windMag / 465, 0, 1);
+    const storm01 = clamp(wparams.storm, 0, 1);
     for (const p of state.penguins) {
       seen.add(p.id);
       let v = sc.penguinViews.get(p.id);
@@ -1881,9 +2169,16 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       view.label.alpha = rootAlpha * (isLocal ? 1 : 0.88);
 
       // Root alpha applies to shadow/ring/rig/marker/thaw — set it on children instead.
-      // Halo, crystals and label carry their own alpha and are handled separately.
+      // Halo, crystals, scarf and label carry their own alpha and are handled separately.
       for (const child of view.root.children) {
-        if (child === view.label || child === view.halo || child === view.crystals) continue;
+        if (
+          child === view.label ||
+          child === view.halo ||
+          child === view.crystals ||
+          child === view.scarf
+        ) {
+          continue;
+        }
         child.alpha = rootAlpha;
       }
       view.ring.alpha = (isLocal ? 0.82 : 0.4) * rootAlpha;
@@ -1910,8 +2205,99 @@ export function createPixiStage(host: HTMLElement): PixiStage {
         view.halo.scale.set(hs, hs * 0.86);
       }
 
+      // --- Wind tells on the penguin model (only standing penguins, never when carried) ---
+      const windTell = activeCold && !carried && windActive;
+      if (windTell) {
+        // 1) Wind-blown scarf ribbons: two thin accent tails streaming downwind from the
+        //    neck/shoulder, drawn behind the body with a wavy, growing offset.
+        const g = view.scarf;
+        g.visible = true;
+        g.alpha = clamp(0.55 + 0.25 * storm01, 0, 0.85) * rootAlpha;
+        // Long enough to clear the body silhouette in every wind direction (incl. straight up).
+        const tailLen = clamp(26 + windMag * 0.075, 30, 58);
+        const neckX = view.flip * 9;
+        const neckY = -50;
+        const perpX = -windUy;
+        const perpY = windUx;
+        const ribbonColor = mixColor(view.accent, 0xf2f7ff, 0.45);
+        const droopScale = 2.6 * (1 - clamp(-windUy, 0, 1) * 0.8);
+        g.clear();
+        for (let k = 0; k < 2; k++) {
+          const startX = neckX + (k === 0 ? -3 : 4);
+          const startY = neckY + (k === 0 ? 0 : -5);
+          const segs = 7;
+          const pts: number[] = [];
+          for (let i = 0; i <= segs; i++) {
+            const f = i / segs;
+            const env = Math.sin(Math.min(1, f * 1.35) * Math.PI * 0.5);
+            const wave =
+              Math.sin(animTime * (7.5 + k * 1.6) + f * 5.4 - p.id * 1.3 + k * 1.1) *
+              (1.5 + 4.4 * f) *
+              env;
+            pts.push(
+              startX + windUx * tailLen * f + perpX * wave,
+              startY + windUy * tailLen * f + perpY * wave + f * f * droopScale,
+            );
+          }
+          g.poly(pts, false).stroke({
+            width: 5.2,
+            color: INK,
+            alpha: 0.6,
+            cap: "round",
+            join: "round",
+          });
+          g.poly(pts, false).stroke({
+            width: 3.8,
+            color: ribbonColor,
+            cap: "round",
+            join: "round",
+          });
+          g.poly(pts, false).stroke({
+            width: 1.4,
+            color: 0xf7fbff,
+            alpha: 0.85,
+            cap: "round",
+            join: "round",
+          });
+        }
+
+        // 2) Snow spray kicked off the feet, carried along the wind vector.
+        if (dt > 0) {
+          view.windSprayTimer -= dt;
+          if (view.windSprayTimer <= 0) {
+            const interval = lerp(0.32, 0.2, storm01) * (0.85 + ((p.id * 7) % 5) * 0.07);
+            view.windSprayTimer = interval;
+            sc.particles.emit({
+              x: px + (fxRng() - 0.5) * 16,
+              y: py - 3 - fxRng() * 3,
+              count: windMag > 240 ? 2 : 1,
+              colors: [SNOW_WHITE, SNOW_BLUE, 0xffffff],
+              speedMin: windMag * 0.4,
+              speedMax: windMag * 0.85,
+              angle: windAngle,
+              spread: 0.32,
+              lifeMin: 0.45,
+              lifeMax: 0.8,
+              sizeMin: 0.27,
+              sizeMax: 0.56,
+              drag: 0.8,
+              texture: "dot",
+              alpha: 0.62,
+              grow: 0.9,
+            });
+          }
+        }
+      } else {
+        if (view.scarf.visible) {
+          view.scarf.visible = false;
+          view.scarf.clear();
+        }
+        view.windSprayTimer = Math.min(view.windSprayTimer, 0.12);
+      }
+
       // Breath puffs: cadence from the continuous cold model (none while calm);
-      // puffs start tiny in chilly and grow/strengthen toward critical.
+      // puffs start tiny in chilly and grow/strengthen toward critical. With wind they are
+      // carried downwind instead of rising straight up.
       if (activeCold && coldVis.breathInterval > 0 && dt > 0) {
         view.breathTimer -= dt;
         if (view.breathTimer <= 0) {
@@ -1924,23 +2310,28 @@ export function createPixiStage(host: HTMLElement): PixiStage {
           const bx = px + (dirX / len) * 22;
           const by = py - 54 + (dirY / len) * 9;
           const tiny = stage === "chilly" || stage === "shiver";
+          const blow = windActive && !carried;
+          const breathSpeedMin = blow ? 24 + 14 * windNorm : 6;
+          const breathSpeedMax = blow ? 42 + 34 * windNorm : 14 + 6 * c;
           sc.particles.emit({
             x: bx,
             y: by,
             count: c > 0.55 ? 2 : 1,
             colors: c > 0.5 ? [0xdcf1ff, 0xffffff] : [0xe6f0ff],
-            speedMin: 6,
-            speedMax: 14 + 6 * c,
-            angle: -Math.PI / 2 + (view.flip > 0 ? 0.25 : -0.25),
-            spread: 0.4,
+            speedMin: breathSpeedMin,
+            speedMax: breathSpeedMax,
+            angle: blow
+              ? windAngle + (fxRng() - 0.5) * 0.4
+              : -Math.PI / 2 + (view.flip > 0 ? 0.25 : -0.25),
+            spread: blow ? 0.22 : 0.4,
             lifeMin: 0.5,
-            lifeMax: 0.85 + 0.2 * c,
-            sizeMin: 0.18 + 0.14 * c,
-            sizeMax: 0.3 + 0.3 * c,
-            gravity: -10,
-            drag: 1.2,
+            lifeMax: blow ? 0.75 : 0.85 + 0.2 * c,
+            sizeMin: 0.24 + 0.2 * c,
+            sizeMax: 0.42 + 0.4 * c,
+            gravity: blow ? -2 : -10,
+            drag: blow ? 0.7 : 1.2,
             texture: "dot",
-            alpha: (tiny ? 0.3 : 0.42) + 0.28 * c,
+            alpha: (tiny ? 0.38 : 0.48) + 0.3 * c,
             grow: 1.6,
           });
         }
@@ -4086,6 +4477,261 @@ export function createPixiStage(host: HTMLElement): PixiStage {
   type RingEmitLocal = Parameters<RingSystem["emit"]>[0];
 
   // -------------------------------------------------------------------------
+  // Igloo enter / exit transitions
+  // -------------------------------------------------------------------------
+
+  function disposeSnapshot(sc: SceneObjects): void {
+    if (sc.snapTexture) {
+      sc.snapSprite.texture = store.white;
+      sc.snapTexture.destroy(true);
+      sc.snapTexture = null;
+    }
+  }
+
+  function hideTransitionOverlays(sc: SceneObjects): void {
+    sc.snapSprite.visible = false;
+    sc.washSprite.visible = false;
+    sc.bloomSprite.visible = false;
+    for (const g of sc.glitterSprites) g.visible = false;
+    sc.transitionLayer.visible = false;
+  }
+
+  function endTransition(sc: SceneObjects): void {
+    transition = null;
+    disposeSnapshot(sc);
+    hideTransitionOverlays(sc);
+  }
+
+  /** Grabs the currently displayed stage as a snapshot texture (null → bloom-only fallback). */
+  function captureStageSnapshot(): Texture | null {
+    const application = app;
+    if (!application) return null;
+    try {
+      const extract = application.renderer.extract as unknown as {
+        canvas?: (target: unknown) => HTMLCanvasElement | null;
+      };
+      if (!extract || typeof extract.canvas !== "function") return null;
+      // Extract exactly the visible pane (stage bounds can be much larger than the viewport
+      // because world-space layers extend beyond the camera).
+      const frame = new Rectangle(0, 0, Math.max(1, paneW), Math.max(1, paneH));
+      let src = extract.canvas({ target: application.stage, frame, resolution: 1 });
+      if (!src || !(src.width > 0) || !(src.height > 0)) {
+        src = extract.canvas(application.stage);
+      }
+      if (!src) return null;
+      const w = Math.max(0, Math.floor(src.width));
+      const h = Math.max(0, Math.floor(src.height));
+      if (!(w > 0 && h > 0)) return null;
+      const copy = document.createElement("canvas");
+      copy.width = w;
+      copy.height = h;
+      const ctx = copy.getContext("2d");
+      if (!ctx) return null;
+      ctx.drawImage(src, 0, 0);
+      const texture = Texture.from(copy);
+      texture.source.scaleMode = "linear";
+      return texture;
+    } catch (err) {
+      console.warn("[render] stage snapshot failed; using bloom-only igloo transition", err);
+      return null;
+    }
+  }
+
+  function beginEnterTransition(
+    sc: SceneObjects,
+    state: RunState,
+    prevCam: CameraState | null,
+  ): void {
+    const interior = state.interior;
+    if (!interior) return;
+    endTransition(sc);
+    const geo: InteriorGeometry = {
+      width: interior.width,
+      height: interior.height,
+      entry: { ...interior.entry },
+      exit: { ...interior.exit },
+    };
+    lastInteriorGeo = geo;
+    // Focus the exterior zoom on the igloo dome as it was seen in the last field frame.
+    let fx = paneW / 2;
+    let fy = paneH * 0.55;
+    if (prevCam) {
+      const dome = groundToScreen(state.layout.igloo.x, state.layout.igloo.y);
+      const s = worldToScreen(dome.x, dome.y - 34, prevCam, paneW, paneH);
+      if (Number.isFinite(s.x) && Number.isFinite(s.y)) {
+        fx = clamp(s.x, 24, paneW - 24);
+        fy = clamp(s.y, 24, paneH - 24);
+      }
+    }
+    const snapshot = captureStageSnapshot();
+    transition = { kind: "enter", elapsed: 0, focusX: fx, focusY: fy, geo, hasSnapshot: false };
+    sc.snapTexture = snapshot;
+    if (snapshot) {
+      sc.snapSprite.texture = snapshot;
+      transition.hasSnapshot = true;
+    }
+  }
+
+  function beginExitTransition(sc: SceneObjects, prevCam: CameraState | null): void {
+    const prevGeo = lastInteriorGeo;
+    endTransition(sc);
+    const geo: InteriorGeometry = prevGeo ?? {
+      width: 16,
+      height: 11,
+      entry: { x: 11.8, y: 9.3, radius: 1.6 },
+      exit: { x: 1.5, y: 2.0, w: 2.4, h: 1.4 },
+    };
+    // Focus on the TOP exit mat as it was seen in the last interior frame.
+    let fx = paneW / 2;
+    let fy = paneH * 0.3;
+    if (prevCam) {
+      const f = exitFocusWorld(geo);
+      const s = worldToScreen(f.x, f.y, prevCam, paneW, paneH);
+      if (Number.isFinite(s.x) && Number.isFinite(s.y)) {
+        fx = clamp(s.x, 24, paneW - 24);
+        fy = clamp(s.y, 24, paneH - 24);
+      }
+    }
+    const snapshot = captureStageSnapshot();
+    transition = { kind: "exit", elapsed: 0, focusX: fx, focusY: fy, geo, hasSnapshot: false };
+    sc.snapTexture = snapshot;
+    if (snapshot) {
+      sc.snapSprite.texture = snapshot;
+      transition.hasSnapshot = true;
+    }
+  }
+
+  function applySnapshotSprite(
+    sc: SceneObjects,
+    tt: StageTransition,
+    scale: number,
+    towardCenter: number,
+    panUp = 0,
+  ): void {
+    const tex = sc.snapTexture;
+    if (!tt.hasSnapshot || !tex) return;
+    const pose = snapshotSpritePose(
+      tt.focusX,
+      tt.focusY,
+      paneW,
+      paneH,
+      scale,
+      towardCenter,
+      0,
+      -panUp,
+    );
+    const baseX = paneW / Math.max(1, tex.width);
+    const baseY = paneH / Math.max(1, tex.height);
+    sc.snapSprite.position.set(pose.x, pose.y);
+    sc.snapSprite.scale.set(baseX * pose.scale, baseY * pose.scale);
+  }
+
+  function applyGlitter(
+    sc: SceneObjects,
+    amount: number,
+    centerX: number,
+    centerY: number,
+    warm: boolean,
+  ): void {
+    const active = amount > 0.02;
+    const travel = (1 - clamp(amount, 0, 1)) * 230 + 18;
+    for (let i = 0; i < sc.glitterSprites.length; i++) {
+      const sp = sc.glitterSprites[i];
+      const seed = sc.glitterSeeds[i];
+      if (!sp || !seed) continue;
+      if (!active) {
+        sp.visible = false;
+        continue;
+      }
+      sp.visible = true;
+      const r = seed.dist * travel;
+      sp.position.set(
+        centerX + Math.cos(seed.angle) * r,
+        centerY + Math.sin(seed.angle) * r * 0.72,
+      );
+      sp.rotation = seed.phase + animTime * seed.spin;
+      const twinkle = 0.65 + 0.35 * Math.sin(animTime * 9 + seed.phase * 3);
+      sp.scale.set(seed.size * (0.55 + 0.65 * amount));
+      sp.alpha = clamp(amount * twinkle * 0.95, 0, 0.95);
+      sp.tint = warm && i % 3 === 0 ? 0xffe6b0 : seed.color;
+    }
+  }
+
+  /** Advances/renders the enter overlay and sets cameraState; ends itself when done. */
+  function showEnterOverlay(sc: SceneObjects, tt: StageTransition): void {
+    const fit = roomFitPose(tt.geo, paneW, paneH);
+    const entry = interiorEntryPose(tt.geo, paneW, paneH);
+    const sample = sampleEnterTransition(tt.elapsed, fit, entry);
+    cameraState = {
+      x: sample.camera.x,
+      y: sample.camera.y,
+      zoom: sample.camera.zoom,
+      initialized: true,
+    };
+    sc.transitionLayer.visible = true;
+    sc.snapSprite.visible = tt.hasSnapshot && sample.snapshotAlpha > 0.01;
+    if (sc.snapSprite.visible) {
+      applySnapshotSprite(sc, tt, sample.snapshotScale, sample.snapshotTowardCenter);
+      sc.snapSprite.alpha = sample.snapshotAlpha;
+    }
+    const cx = paneW / 2;
+    const cy = paneH / 2;
+    const fx = lerp(tt.focusX, cx, sample.snapshotTowardCenter);
+    const fy = lerp(tt.focusY, cy, sample.snapshotTowardCenter);
+    sc.washSprite.visible = sample.washAlpha > 0.004;
+    if (sc.washSprite.visible) {
+      sc.washSprite.position.set(cx, cy);
+      sc.washSprite.scale.set((paneW / 4) * 1.03, (paneH / 4) * 1.03);
+      sc.washSprite.tint = 0xe4f1ff;
+      sc.washSprite.alpha = clamp(sample.washAlpha, 0, 1);
+    }
+    sc.bloomSprite.visible = sample.bloomAlpha > 0.004;
+    if (sc.bloomSprite.visible) {
+      sc.bloomSprite.position.set(fx, fy);
+      sc.bloomSprite.scale.set((paneW / 128) * 2.3, (paneH / 128) * 2.0);
+      sc.bloomSprite.tint = 0xdff3ff;
+      sc.bloomSprite.alpha = clamp(sample.bloomAlpha * 0.85, 0, 0.9);
+    }
+    applyGlitter(sc, sample.glitter, fx, fy, false);
+    if (sample.done) {
+      cameraState = { x: fit.x, y: fit.y, zoom: fit.zoom, initialized: true };
+      endTransition(sc);
+    }
+  }
+
+  /** Advances/renders the exit overlay over the exterior collapse scene. */
+  function updateExitOverlay(sc: SceneObjects, tt: StageTransition): void {
+    const sample = sampleExitTransition(tt.elapsed);
+    sc.transitionLayer.visible = true;
+    sc.snapSprite.visible = tt.hasSnapshot && sample.snapshotAlpha > 0.01;
+    if (sc.snapSprite.visible) {
+      applySnapshotSprite(sc, tt, sample.snapshotScale, sample.snapshotTowardCenter, sample.panUp);
+      sc.snapSprite.alpha = sample.snapshotAlpha;
+    }
+    const cx = paneW / 2;
+    const cy = paneH / 2;
+    // Focus drifts toward the TOP exit mat and slightly up while zooming out of the room.
+    const fx = lerp(tt.focusX, cx, sample.snapshotTowardCenter);
+    const fy = lerp(tt.focusY - sample.panUp, cy, sample.snapshotTowardCenter);
+    sc.washSprite.visible = sample.washAlpha > 0.004;
+    if (sc.washSprite.visible) {
+      sc.washSprite.position.set(cx, cy);
+      sc.washSprite.scale.set((paneW / 4) * 1.03, (paneH / 4) * 1.03);
+      sc.washSprite.tint = 0xeef4ff;
+      sc.washSprite.alpha = clamp(sample.washAlpha, 0, 1);
+    }
+    sc.bloomSprite.visible = sample.bloomAlpha > 0.004;
+    if (sc.bloomSprite.visible) {
+      sc.bloomSprite.position.set(fx, fy);
+      sc.bloomSprite.scale.set((paneW / 128) * 2.3, (paneH / 128) * 2.0);
+      sc.bloomSprite.tint = 0xfff0d4;
+      sc.bloomSprite.alpha = clamp(sample.bloomAlpha * 0.8, 0, 0.85);
+    }
+    applyGlitter(sc, sample.glitter, fx, fy, true);
+    if (sample.done) endTransition(sc);
+  }
+
+  // -------------------------------------------------------------------------
   // Frame
   // -------------------------------------------------------------------------
 
@@ -4128,6 +4774,9 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       cameraState = null;
       sc.rings.clear();
       sc.particles.clear();
+      approachBias = 0;
+      endTransition(sc);
+      lastInteriorGeo = null;
     }
     lastStateTime = state.time;
 
@@ -4149,24 +4798,66 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     }
 
     const mode = toMode(state.phase);
+
+    // Cinematic igloo enter / exit detection MUST run before the layout rebuild or any scene
+    // mutation, so the snapshot still shows the previously displayed exterior/interior frame.
+    const prevPhase = lastPhase;
+    if (prevPhase !== null && prevPhase !== state.phase) {
+      const prevMode = toMode(prevPhase);
+      if (state.phase === "igloo_interior" && prevMode === "field" && state.interior) {
+        beginEnterTransition(sc, state, cameraState);
+      } else if (state.phase === "collapse" && prevMode === "interior") {
+        beginExitTransition(sc, cameraState);
+      } else {
+        endTransition(sc);
+      }
+    }
     const sig = layoutSignature(state, mode);
     if (sig !== layoutSig) rebuildLayout(sc, state, mode);
+    if (mode === "interior" && state.interior) {
+      lastInteriorGeo = {
+        width: state.interior.width,
+        height: state.interior.height,
+        entry: { ...state.interior.entry },
+        exit: { ...state.interior.exit },
+      };
+    }
 
-    // Camera (snap on phase change, exponential smoothing otherwise).
+    // Camera: snap on ordinary phase changes; the enter transition owns the interior camera
+    // (entry-zoom → room fit) while the exit transition overlays a snapshot on the exterior.
     if (lastPhase !== state.phase) {
       cameraState = null;
       lastPhase = state.phase;
     }
     const desired = desiredCamera(state, frame.localIds, paneW, paneH);
-    cameraState = smoothCamera(cameraState, desired, dt);
-    const cam = cameraState;
+    if (transition) {
+      transition.elapsed += dt;
+      if (transition.kind === "enter") {
+        // Sets cameraState each frame; on completion cameraState is already the room fit pose.
+        showEnterOverlay(sc, transition);
+      } else {
+        updateExitOverlay(sc, transition);
+        cameraState = smoothCamera(cameraState, desired, dt);
+      }
+    } else {
+      cameraState = smoothCamera(cameraState, desired, dt);
+    }
+    const cam: CameraPose = cameraState ?? desired;
 
     // Weather inputs. On field legs the wind blows from the igloo toward the local players
-    // (walking into the wind leads to the next igloo).
+    // (walking into the wind leads to the next igloo). Walking toward the igloo calms the
+    // storm by up to 0.18 (smoothed τ = 0.25 s); walking away intensifies it by the same.
     const storm = sceneStormFactor(state, frame.localIds);
-    const stormEff = clamp(storm + surge * 0.45, 0, 1);
+    const approachTarget = approachIntent(state, frame.localIds);
+    approachBias = smoothApproach(approachBias, approachTarget, dt);
+    const approachDelta = mode === "field" ? APPROACH_STORM_DELTA * approachBias : 0;
+    const stormEff = clamp(storm - approachDelta + surge * 0.45, 0.04, 1);
     const windDir = windDirection(state, frame.localIds);
     const wparams = weatherParams(stormEff, state.phase, reducedMotion, windDir);
+    if (mode === "field") {
+      // Approaching also brightens the aurora a touch (warm reward shimmer is added below).
+      wparams.auroraAlpha = clamp(wparams.auroraAlpha + 0.1 * approachBias, 0, 1);
+    }
 
     // Decaying screen effects + collapse rumble.
     // Screen shake is deliberately gentle: max world offset 4 px X / 2.5 px Y at shake = 1,
@@ -4199,7 +4890,7 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     updateChests(sc, state, dt);
     updateGroundItems(sc, state, localSet, dt);
     updateMotes(sc, state, dt);
-    updatePenguins(sc, state, cam, dt, localSet, mode);
+    updatePenguins(sc, state, cam, dt, localSet, mode, wparams);
     updateEnemies(sc, state, dt);
     updateBoss(sc, state, dt);
     updateProjectiles(sc, state, dt);
@@ -4209,6 +4900,17 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     sc.rings.update(dt);
 
     updateWeatherAndGrade(sc, wparams, dt);
+
+    // Subtle warm additive glow pulse while approaching the igloo (never washes the scene).
+    const warm = mode === "field" && approachBias > 0.02;
+    sc.warmGlow.visible = warm;
+    if (warm) {
+      const pulse = 0.82 + 0.18 * Math.sin(animTime * 2.6);
+      sc.warmGlow.position.set(paneW / 2, paneH * 0.56);
+      sc.warmGlow.scale.set((paneW / 128) * 1.9, (paneH / 128) * 1.55);
+      sc.warmGlow.alpha = Math.max(0, approachBias) * 0.075 * pulse;
+    }
+
     drawIndicators(sc, state, cam, localSet);
   }
 
@@ -4351,6 +5053,7 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       }
       motionListener = null;
       reducedMotionQuery = null;
+      if (scene) endTransition(scene);
       const instance = app;
       app = null;
       scene = null;

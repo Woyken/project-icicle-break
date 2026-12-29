@@ -9,8 +9,16 @@ import {
   buildExitBanner,
   buildHudSnapshot,
   buildTransitionBanner,
+  buildWindTutorial,
+  EMPTY_HUD,
+  localCentroid,
   pickItemCard,
   pickPrompt,
+  WIND_TUTORIAL_HIDE_DISTANCE,
+  WIND_TUTORIAL_LEG1_SECONDS,
+  WIND_TUTORIAL_LATER_SECONDS,
+  windTutorialWindow,
+  type WindTutorialModel,
 } from "./hudModel";
 
 function groundItem(
@@ -560,5 +568,297 @@ describe("boss banners and HP bar", () => {
     expect(snapshot.exitBanner).toBeNull();
     expect(snapshot.banner).toBeNull();
     expect(snapshot.boss).toBeNull();
+  });
+});
+
+describe("leg-start wind tutorial (the wind is the compass)", () => {
+  /** Field run with explicit penguin positions and an igloo placed by the test. */
+  function tutorialAt(
+    igloo: { x: number; y: number },
+    playerPositions: Array<{ x: number; y: number }> = [{ x: 0, y: 0 }],
+    leg = 1,
+    legTime = 0,
+  ): WindTutorialModel | null {
+    const state = createRun({
+      seed: 11,
+      players: playerPositions.map((_, i) => ({ name: `P${i + 1}`, colorIndex: i })),
+    });
+    state.phase = "field";
+    state.leg = leg;
+    state.legTime = legTime;
+    state.penguins.forEach((penguin, i) => {
+      const pos = playerPositions[i] ?? { x: 0, y: 0 };
+      penguin.x = pos.x;
+      penguin.y = pos.y;
+    });
+    state.layout.igloo = { x: igloo.x, y: igloo.y };
+    return buildWindTutorial(
+      state,
+      state.penguins.map((p) => p.id),
+    );
+  }
+
+  /** Solo field run at leg 1, legTime 0, far from the igloo — for presence/absence checks. */
+  function tutorialState(): RunState {
+    const state = createRun({ seed: 11, players: [{ name: "Pip", colorIndex: 0 }] });
+    state.phase = "field";
+    state.leg = 1;
+    state.legTime = 0;
+    state.penguins[0]!.x = 0;
+    state.penguins[0]!.y = 0;
+    state.layout.igloo = { x: 30, y: -15 };
+    return state;
+  }
+
+  function snapshotFor(
+    state: RunState,
+    extra: Partial<Parameters<typeof buildHudSnapshot>[0]> = {},
+  ) {
+    return buildHudSnapshot({
+      state,
+      localIds: state.penguins.map((p) => p.id),
+      ...TRIGGER,
+      ...extra,
+    });
+  }
+
+  it("is visible early on leg 1 and hides once legTime passes 10 s", () => {
+    const state = tutorialState();
+
+    const start = buildWindTutorial(state, [1]);
+    expect(start).not.toBeNull();
+    expect(start).toMatchObject({ visible: true, leg: 1 });
+    expect(start!.secondsLeft).toBeCloseTo(WIND_TUTORIAL_LEG1_SECONDS, 6);
+    expect(snapshotFor(state).windTutorial).toEqual(start);
+
+    state.legTime = 4;
+    expect(snapshotFor(state).windTutorial).toMatchObject({ visible: true, secondsLeft: 6 });
+
+    state.legTime = 10; // inclusive boundary
+    expect(buildWindTutorial(state, [1])).not.toBeNull();
+    expect(buildWindTutorial(state, [1])!.secondsLeft).toBeCloseTo(0, 6);
+
+    state.legTime = 10.01;
+    expect(buildWindTutorial(state, [1])).toBeNull();
+    const expired = snapshotFor(state);
+    expect(expired.windTutorial).toBeNull();
+    // Nothing else takes its place once it expires.
+    expect(expired.itemCard).toBeNull();
+    expect(expired.prompt).toBeNull();
+    expect(expired.exitBanner).toBeNull();
+    expect(expired.banner).toBeNull();
+    expect(expired.boss).toBeNull();
+    // EMPTY_HUD (no run) also has no tutorial.
+    expect(EMPTY_HUD.windTutorial).toBeNull();
+  });
+
+  it("shows for only 5 s on legs 2 and 3", () => {
+    expect(windTutorialWindow(1)).toBe(WIND_TUTORIAL_LEG1_SECONDS);
+    expect(windTutorialWindow(2)).toBe(WIND_TUTORIAL_LATER_SECONDS);
+    expect(windTutorialWindow(3)).toBe(WIND_TUTORIAL_LATER_SECONDS);
+
+    for (const leg of [2, 3]) {
+      const atStart = tutorialAt({ x: 30, y: 0 }, undefined, leg, 0);
+      expect(atStart).toMatchObject({ visible: true, leg });
+      expect(atStart!.secondsLeft).toBeCloseTo(5, 6);
+
+      const midway = tutorialAt({ x: 30, y: 0 }, undefined, leg, 2.5);
+      expect(midway!.secondsLeft).toBeCloseTo(2.5, 6);
+
+      expect(tutorialAt({ x: 30, y: 0 }, undefined, leg, 5)).not.toBeNull(); // inclusive
+      expect(tutorialAt({ x: 30, y: 0 }, undefined, leg, 5.01)).toBeNull();
+      expect(tutorialAt({ x: 30, y: 0 }, undefined, leg, 9)).toBeNull();
+    }
+    // Leg 1 would still be showing at 5.01 s / 9 s where legs 2-3 are already gone.
+    expect(tutorialAt({ x: 30, y: 0 }, undefined, 1, 5.01)).not.toBeNull();
+    expect(tutorialAt({ x: 30, y: 0 }, undefined, 1, 9)).not.toBeNull();
+  });
+
+  it("hides automatically within 9 tiles of the igloo (and at the igloo)", () => {
+    expect(WIND_TUTORIAL_HIDE_DISTANCE).toBe(9);
+    expect(tutorialAt({ x: 9.01, y: 0 })).not.toBeNull();
+    expect(tutorialAt({ x: 9, y: 0 })).toBeNull(); // exactly 9 tiles -> hidden
+    expect(tutorialAt({ x: 8.99, y: 0 })).toBeNull();
+    expect(tutorialAt({ x: 0, y: 0 })).toBeNull();
+    expect(tutorialAt({ x: 6, y: -6 })).toBeNull(); // ~8.49 tiles
+    // Just outside the radius on a diagonal (6.4, 6.4 -> 9.05 tiles) is still visible.
+    expect(tutorialAt({ x: 6.4, y: 6.4 })).not.toBeNull();
+  });
+
+  it("is hidden in every non-field phase, while paused, and without a run", () => {
+    const state = tutorialState();
+    expect(snapshotFor(state).windTutorial).not.toBeNull();
+
+    // Paused: the HUD model hides it behind the pause modal.
+    expect(snapshotFor(state, { paused: true }).windTutorial).toBeNull();
+    expect(snapshotFor(state, { paused: false }).windTutorial).not.toBeNull();
+
+    // Igloo interior.
+    state.phase = "igloo_interior";
+    state.interior = createInterior([1]);
+    expect(buildWindTutorial(state, [1])).toBeNull();
+    expect(snapshotFor(state).windTutorial).toBeNull();
+
+    // Collapse.
+    state.phase = "collapse";
+    state.interior = null;
+    expect(buildWindTutorial(state, [1])).toBeNull();
+    expect(snapshotFor(state).windTutorial).toBeNull();
+
+    // Boss (intro, fighting, roar - never).
+    state.phase = "boss";
+    state.boss = createBoss({ x: 0, y: 0 }, createRng(5));
+    for (const bossState of ["intro", "idle", "roar"] as const) {
+      state.boss.state = bossState;
+      expect(buildWindTutorial(state, [1])).toBeNull();
+      expect(snapshotFor(state).windTutorial).toBeNull();
+    }
+
+    // Results.
+    state.phase = "results";
+    state.result = { victory: true, runTime: 60, igloosReached: 3, kills: 10 };
+    expect(buildWindTutorial(state, [1])).toBeNull();
+    expect(snapshotFor(state).windTutorial).toBeNull();
+
+    // No run at all.
+    expect(buildHudSnapshot({ state: null, localIds: [], ...TRIGGER }).windTutorial).toBeNull();
+  });
+
+  it("points in the screen-projected direction: screen-east = 0, screen-down = +pi/2, west = +/-pi, up = -pi/2", () => {
+    // Screen-east: gx = +10, gy = -10 -> screenDx = 640, screenDy = 0.
+    const east = tutorialAt({ x: 10, y: -10 })!;
+    expect(east.angleRad).toBeCloseTo(0, 9);
+    expect(east.angleDeg).toBeCloseTo(0, 7);
+
+    // Screen-down: gx = gy = +8 -> screenDx = 0, screenDy = +256.
+    const down = tutorialAt({ x: 8, y: 8 })!;
+    expect(down.angleRad).toBeCloseTo(Math.PI / 2, 9);
+    expect(down.angleDeg).toBeCloseTo(90, 7);
+
+    // Screen-west: gx = -10, gy = +10 -> screenDx = -640, screenDy = 0.
+    const west = tutorialAt({ x: -10, y: 10 })!;
+    expect(Math.abs(west.angleRad)).toBeCloseTo(Math.PI, 9);
+    expect(Math.abs(west.angleDeg)).toBeCloseTo(180, 6);
+
+    // Screen-up: gx = gy = -8 -> screenDx = 0, screenDy = -256.
+    const up = tutorialAt({ x: -8, y: -8 })!;
+    expect(up.angleRad).toBeCloseTo(-Math.PI / 2, 9);
+    expect(up.angleDeg).toBeCloseTo(-90, 7);
+
+    // Ground +x is screen down-right (2:1): gx = 10, gy = 0 -> atan2(160, 320) = atan(0.5).
+    const groundEast = tutorialAt({ x: 10, y: 0 })!;
+    expect(groundEast.angleRad).toBeCloseTo(Math.atan(0.5), 9);
+    expect(groundEast.angleDeg).toBeCloseTo(26.565051, 4);
+
+    // Ground -y is screen up-right: gx = 0, gy = -10 -> atan2(-160, 320) = -atan(0.5).
+    const groundNorth = tutorialAt({ x: 0, y: -10 })!;
+    expect(groundNorth.angleRad).toBeCloseTo(-Math.atan(0.5), 9);
+
+    // General diagonal (14, -6) -> gx = 14, gy = -6, screenDx = 640, screenDy = 128; unit vector matches.
+    const diag = tutorialAt({ x: 14, y: -6 })!;
+    const expected = Math.atan2((14 + -6) * 16, (14 - -6) * 32);
+    expect(diag.angleRad).toBeCloseTo(expected, 9);
+    const screenDx = 640;
+    const screenDy = 128;
+    const len = Math.hypot(screenDx, screenDy);
+    expect(Math.cos(diag.angleRad)).toBeCloseTo(screenDx / len, 9);
+    expect(Math.sin(diag.angleRad)).toBeCloseTo(screenDy / len, 9);
+    expect(diag.angleDeg).toBeCloseTo((diag.angleRad * 180) / Math.PI, 9);
+  });
+
+  it("uses the centroid of the local penguins (2 local players), not just one of them", () => {
+    // P1 (0,0), P2 (10,10) -> centroid (5,5). Igloo (25,5) -> gx = 20, gy = 0 (26.565 deg, distance 20).
+    const both = tutorialAt({ x: 25, y: 5 }, [
+      { x: 0, y: 0 },
+      { x: 10, y: 10 },
+    ])!;
+    expect(both.distance).toBeCloseTo(20, 6);
+    expect(both.angleRad).toBeCloseTo(Math.atan2(320, 640), 9);
+
+    // With P1 alone the vector would be (25, 5) -> a clearly different heading (0.927 rad).
+    const p1Alone = tutorialAt({ x: 25, y: 5 }, [{ x: 0, y: 0 }])!;
+    expect(p1Alone.distance).toBeCloseTo(Math.hypot(25, 5), 6);
+    expect(p1Alone.angleRad).toBeCloseTo(Math.atan2((25 + 5) * 16, (25 - 5) * 32), 9);
+    expect(Math.abs(both.angleRad - p1Alone.angleRad)).toBeGreaterThan(0.15);
+
+    // Centroid (5,5) to igloo (11,5) is 6 tiles -> hidden, even though P1 is > 9 tiles away.
+    expect(
+      tutorialAt({ x: 11, y: 5 }, [
+        { x: 0, y: 0 },
+        { x: 10, y: 10 },
+      ]),
+    ).toBeNull();
+    expect(Math.hypot(11 - 0, 5 - 0)).toBeGreaterThan(9);
+  });
+
+  it("uses only the local penguins when localIds are given, and falls back to the first penguin otherwise", () => {
+    const state = createRun({
+      seed: 11,
+      players: [
+        { name: "Pip", colorIndex: 0 },
+        { name: "Pebble", colorIndex: 1 },
+        { name: "Waddle", colorIndex: 2 },
+      ],
+    });
+    state.phase = "field";
+    state.leg = 1;
+    state.legTime = 0;
+    state.penguins[0]!.x = 0;
+    state.penguins[0]!.y = 0;
+    state.penguins[1]!.x = 10;
+    state.penguins[1]!.y = 10;
+    state.penguins[2]!.x = 30;
+    state.penguins[2]!.y = 30;
+    state.layout.igloo = { x: 25, y: 5 };
+
+    // Locals P1 + P2 -> centroid (5,5).
+    const centroid = localCentroid(state, [1, 2])!;
+    expect(centroid).toMatchObject({ x: 5, y: 5, count: 2 });
+    const locals = buildWindTutorial(state, [1, 2])!;
+    expect(locals.distance).toBeCloseTo(20, 6);
+    expect(locals.angleRad).toBeCloseTo(Math.atan2(320, 640), 9);
+
+    // Only P3 local -> arrow starts from (30,30) instead.
+    const p3 = buildWindTutorial(state, [3])!;
+    expect(p3.distance).toBeCloseTo(Math.hypot(5, 25), 6);
+    expect(p3.angleRad).toBeCloseTo(Math.atan2((-5 - 25) * 16, (-5 + 25) * 32), 9);
+    expect(Math.abs(p3.angleRad - locals.angleRad)).toBeGreaterThan(0.3);
+
+    // No matching localIds -> falls back to the first penguin (Pip at the origin).
+    const fallback = buildWindTutorial(state, [])!;
+    expect(fallback.distance).toBeCloseTo(Math.hypot(25, 5), 6);
+    expect(fallback.angleRad).toBeCloseTo(Math.atan2((25 + 5) * 16, (25 - 5) * 32), 9);
+    expect(buildWindTutorial(state, [99])).toEqual(fallback);
+    // A single local penguin uses that penguin, not the fallback.
+    expect(buildWindTutorial(state, [3])).toEqual(p3);
+  });
+
+  it("keeps using the local centroid even if local penguins are downed or frozen, and keeps its heading stable as the timer runs", () => {
+    const state = createRun({
+      seed: 11,
+      players: [
+        { name: "Pip", colorIndex: 0 },
+        { name: "Pebble", colorIndex: 1 },
+      ],
+    });
+    state.phase = "field";
+    state.leg = 1;
+    state.penguins[0]!.x = 0;
+    state.penguins[0]!.y = 0;
+    state.penguins[1]!.x = 10;
+    state.penguins[1]!.y = 10;
+    state.layout.igloo = { x: 25, y: 5 };
+    state.penguins[0]!.state = "downed";
+    state.penguins[1]!.state = "frozenSolid";
+
+    state.legTime = 1;
+    const t1 = buildWindTutorial(state, [1, 2])!;
+    state.legTime = 6.5;
+    const t2 = buildWindTutorial(state, [1, 2])!;
+    expect(t1.distance).toBeCloseTo(20, 6);
+    expect(t2.distance).toBeCloseTo(20, 6);
+    expect(t1.angleRad).toBeCloseTo(t2.angleRad, 12);
+    expect(t1.secondsLeft).toBeCloseTo(9, 6);
+    expect(t2.secondsLeft).toBeCloseTo(3.5, 6);
   });
 });

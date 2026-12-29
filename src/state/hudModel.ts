@@ -283,6 +283,89 @@ export interface BossBarModel {
   state: string;
 }
 
+// ---------------------------------------------------------------------------
+// Leg-start wind tutorial (the wind is the compass)
+// ---------------------------------------------------------------------------
+
+/** Leg 1 shows the pointer for the first 10 s, later legs for 5 s. */
+export const WIND_TUTORIAL_LEG1_SECONDS = 10;
+export const WIND_TUTORIAL_LATER_SECONDS = 5;
+/** Hide automatically once the local party is this close (tiles) to the igloo. */
+export const WIND_TUTORIAL_HIDE_DISTANCE = 9;
+
+/** World px per ground tile along the two isometric screen axes (2:1 projection). */
+const ISO_STEP_X = 32;
+const ISO_STEP_Y = 16;
+
+export interface WindTutorialModel {
+  visible: true;
+  /** Screen-projected direction from the local centroid toward the igloo, radians (0 = right, +π/2 = down). */
+  angleRad: number;
+  /** Same angle in degrees (-180..180), ready for CSS rotate(). */
+  angleDeg: number;
+  /** Seconds left before the card expires (leg 1: 10 s window, legs 2–3: 5 s window). */
+  secondsLeft: number;
+  leg: number;
+  /** Ground distance in tiles from the local centroid to the igloo. */
+  distance: number;
+}
+
+export function windTutorialWindow(leg: number): number {
+  return leg <= 1 ? WIND_TUTORIAL_LEG1_SECONDS : WIND_TUTORIAL_LATER_SECONDS;
+}
+
+/** Centroid of the local penguins (falls back to the first penguin when localIds match none). */
+export function localCentroid(
+  state: RunState,
+  localIds: readonly number[],
+): { x: number; y: number; count: number } | null {
+  let members = state.penguins.filter((p) => localIds.includes(p.id));
+  if (members.length === 0) members = state.penguins.slice(0, 1);
+  if (members.length === 0) return null;
+  let x = 0;
+  let y = 0;
+  for (const penguin of members) {
+    x += penguin.x;
+    y += penguin.y;
+  }
+  return { x: x / members.length, y: y / members.length, count: members.length };
+}
+
+/**
+ * Leg-start wind hint. Visible only in `field` during the opening seconds of a
+ * leg (10 s on leg 1, 5 s on legs 2–3) while the local centroid is still more
+ * than 9 tiles from the igloo. The arrow points from the local centroid toward
+ * the igloo in screen-projected coordinates; the wind streaks (and the
+ * renderer's wind) blow the exact opposite way.
+ */
+export function buildWindTutorial(
+  state: RunState,
+  localIds: readonly number[],
+): WindTutorialModel | null {
+  if (state.phase !== "field") return null;
+  const windowSeconds = windTutorialWindow(state.leg);
+  if (!(state.legTime >= 0) || state.legTime > windowSeconds) return null;
+  const center = localCentroid(state, localIds);
+  if (!center) return null;
+  const igloo = state.layout.igloo;
+  const gx = igloo.x - center.x;
+  const gy = igloo.y - center.y;
+  const distance = Math.hypot(gx, gy);
+  if (!(distance > WIND_TUTORIAL_HIDE_DISTANCE)) return null;
+  // Same 2:1 isometric projection as the renderer: screenX = (x - y) * 32, screenY = (x + y) * 16.
+  const screenDx = (gx - gy) * ISO_STEP_X;
+  const screenDy = (gx + gy) * ISO_STEP_Y;
+  const angleRad = Math.atan2(screenDy, screenDx);
+  return {
+    visible: true,
+    angleRad,
+    angleDeg: (angleRad * 180) / Math.PI,
+    secondsLeft: Math.max(0, windowSeconds - state.legTime),
+    leg: state.leg,
+    distance,
+  };
+}
+
 export interface HudSnapshot {
   phase: RunPhase | null;
   itemCard: ItemCardModel | null;
@@ -290,6 +373,8 @@ export interface HudSnapshot {
   exitBanner: ExitBannerModel | null;
   banner: TransitionBannerModel | null;
   boss: BossBarModel | null;
+  /** Leg-start wind tutorial (null = hidden / not mounted). */
+  windTutorial: WindTutorialModel | null;
 }
 
 export const EMPTY_HUD: HudSnapshot = {
@@ -299,6 +384,7 @@ export const EMPTY_HUD: HudSnapshot = {
   exitBanner: null,
   banner: null,
   boss: null,
+  windTutorial: null,
 };
 
 export interface HudInput {
@@ -312,6 +398,8 @@ export interface HudInput {
   allInUntil: number;
   /** Touch-first session: P1 prompts say "Use" instead of "[E]". */
   touch?: boolean;
+  /** True while the pause modal is open: transient tutorial cards hide behind the modal. */
+  paused?: boolean;
 }
 
 export const INTERIOR_INTRO_SECONDS = 3.2;
@@ -460,6 +548,8 @@ export function buildHudSnapshot(input: HudInput): HudSnapshot {
   const inPlay =
     state.phase === "field" || state.phase === "igloo_interior" || state.phase === "boss";
   const banner = buildTransitionBanner(state, input.allInUntil);
+  // Field-only onboarding card: never while paused or outside the opening seconds of a leg.
+  const windTutorial = input.paused === true ? null : buildWindTutorial(state, localIds);
   if (!inPlay) {
     // Collapse keeps only the single transition banner; results keep nothing.
     return {
@@ -469,6 +559,7 @@ export function buildHudSnapshot(input: HudInput): HudSnapshot {
       exitBanner: null,
       banner,
       boss: null,
+      windTutorial: null,
     };
   }
   const touch = input.touch === true;
@@ -483,6 +574,7 @@ export function buildHudSnapshot(input: HudInput): HudSnapshot {
     exitBanner,
     banner,
     boss: buildBossBar(state),
+    windTutorial,
   };
 }
 

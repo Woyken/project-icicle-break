@@ -1,6 +1,7 @@
 import {
   expect,
   openApp,
+  penguins,
   placePenguin,
   setSpeed,
   skipCollapse,
@@ -62,19 +63,83 @@ test.describe("HUD invariants: no cold bars, no inventory strip, no screen frost
     await useCompactViewport(page);
   });
 
-  test("field: only the canvas + pause + mute exist; no item card while nothing is nearby", async ({
+  test("field: wind tutorial is the only HUD card at leg start; hides when paused, near the igloo and after it expires", async ({
     page,
   }) => {
     await openApp(page);
     await startRun(page, { seed: 1001, players: ["Pip"] });
-    await waitForUi(page, "ui.phase === 'field' && ui.hud.phase === 'field' && state.tick > 3");
+    await waitForUi(
+      page,
+      "ui.phase === 'field' && ui.hud.phase === 'field' && ui.hud.windTutorial?.visible === true && state.legTime < 6",
+    );
 
-    // Exactly three testids exist on the whole page in a fresh field.
-    expect(await visibleTestIds(page)).toEqual(["game-canvas", "mute-toggle", "pause-button"]);
+    // Leg-start HUD: canvas + pause + mute + the wind tutorial card, nothing else.
+    const wind = page.getByTestId("wind-tutorial");
+    await expect(wind).toBeVisible();
+    expect(await visibleTestIds(page)).toEqual([
+      "game-canvas",
+      "mute-toggle",
+      "pause-button",
+      "wind-tutorial",
+    ]);
+    await expect(wind).toContainText("Waddle INTO the wind");
+    await expect(wind).toContainText("arrow = igloo");
+    await expect(wind).toContainText(
+      "The blizzard blows OUT from the igloo — waddle upwind, toward the arrow!",
+    );
+    await expect(wind).toHaveAttribute("data-leg", "1");
 
-    // The contextual HUD layer is completely empty (no cold meter / inventory strip).
-    expect(await visibleHudChildren(page)).toBe(0);
-    expect((await page.locator(".hud-layer").innerText()).trim()).toBe("");
+    // Arrow angle matches the same 2:1 screen projection the renderer uses (local centroid →
+    // igloo); the HUD model mirrors it, and the gust streaks point exactly the opposite way.
+    const snap = await page.evaluate(() => {
+      const ui = window.__ICICLE__.getUi();
+      const state = window.__ICICLE__.getState();
+      const el = document.querySelector<HTMLElement>('[data-testid="wind-tutorial"]');
+      if (!state) throw new Error("missing run state");
+      const local = state.penguins.filter((p) => ui.localIds.includes(p.id));
+      const cx = local.reduce((sum, p) => sum + p.x, 0) / local.length;
+      const cy = local.reduce((sum, p) => sum + p.y, 0) / local.length;
+      const gx = state.layout.igloo.x - cx;
+      const gy = state.layout.igloo.y - cy;
+      const expectedRad = Math.atan2((gx + gy) * 16, (gx - gy) * 32);
+      return {
+        leg: state.leg,
+        legTime: state.legTime,
+        distance: Math.hypot(gx, gy),
+        expectedRad,
+        expectedDeg: (expectedRad * 180) / Math.PI,
+        domAngle: el?.getAttribute("data-angle") ?? "",
+        domAngleRad: el?.getAttribute("data-angle-rad") ?? "",
+        domGustAngle: el?.getAttribute("data-gust-angle") ?? "",
+        model: ui.hud.windTutorial,
+      };
+    });
+    expect(snap.leg).toBe(1);
+    expect(snap.distance).toBeGreaterThan(9);
+    expect(snap.model).not.toBeNull();
+    expect(snap.model?.visible).toBe(true);
+    expect(snap.model?.leg).toBe(1);
+    expect(snap.model?.angleRad).toBeCloseTo(snap.expectedRad, 6);
+    expect(snap.model?.angleDeg).toBeCloseTo(snap.expectedDeg, 6);
+    expect(snap.model?.distance).toBeCloseTo(snap.distance, 6);
+    expect(snap.model?.secondsLeft ?? 0).toBeGreaterThan(0);
+    expect(snap.model?.secondsLeft ?? 0).toBeLessThanOrEqual(10);
+    expect(Math.abs(Number(snap.domAngleRad) - snap.expectedRad)).toBeLessThan(1e-3);
+    expect(Math.abs(Number(snap.domAngle) - snap.expectedDeg)).toBeLessThan(0.02);
+    const gustDiff = ((Number(snap.domGustAngle) - snap.expectedDeg + 540) % 360) - 180;
+    expect(Math.abs(gustDiff), "gust streaks blow the opposite way of the arrow").toBeCloseTo(
+      180,
+      1,
+    );
+    // The arrow glyph itself is rotated to the displayed angle, and the card is compact.
+    const arrowTransform = await wind
+      .locator(".wind-arrow")
+      .evaluate((el) => (el as HTMLElement).style.transform);
+    expect(arrowTransform).toContain(`rotate(${snap.domAngle}deg)`);
+    const windBox = await wind.boundingBox();
+    expect(windBox).not.toBeNull();
+    expect(windBox?.width ?? 0).toBeLessThanOrEqual(800);
+    expect(windBox?.height ?? 0).toBeLessThanOrEqual(120);
 
     // No item card / prompt / banner / boss bar in the DOM at all when out in the open.
     await expect(page.getByTestId("item-card")).toHaveCount(0);
@@ -88,15 +153,64 @@ test.describe("HUD invariants: no cold bars, no inventory strip, no screen frost
       await page.locator("[role='progressbar'], [role='meter'], progress, meter").count(),
     ).toBe(0);
 
-    // No DOM element with a cold / inventory / frost-overlay style class is rendered.
+    // No DOM element with a cold / inventory / frost-overlay style class is rendered, and
+    // the HUD layer holds only the tutorial copy.
     expect(await forbiddenHudElements(page)).toEqual([]);
-
-    // Visible text is limited to the mute label (no "cold", "heat", "inventory" labels).
     const text = await page.evaluate(() => document.body.innerText);
     expect(text).not.toMatch(/inventory|cold bar|heat bar|warmth|freezing meter/i);
+    expect((await page.locator(".hud-layer").innerText()).trim()).toContain("Waddle INTO the wind");
 
-    // The HUD state from the debug hook agrees: nothing contextual is active.
+    // Keep the opening window open deterministically for the hide checks: slow
+    // software-rendered CI frames can otherwise eat most of the 10 s window in round-trips.
+    await page.evaluate(() => {
+      const run = window.__ICICLE__.getState();
+      if (run) run.legTime = 0.5;
+    });
+
+    // --- Pausing hides the transient tutorial behind the pause modal; resuming restores it.
+    await page.getByTestId("pause-button").click();
+    await expect(page.getByTestId("pause-modal")).toBeVisible();
+    await waitForUi(page, "ui.paused === true && ui.hud.windTutorial === null");
+    await expect(wind).toHaveCount(0);
+    await page.getByTestId("resume-button").click();
+    await expect(page.getByTestId("pause-modal")).toBeHidden();
+    await waitForUi(
+      page,
+      "ui.paused === false && ui.hud.windTutorial?.visible === true && ui.hud.windTutorial.secondsLeft > 0",
+    );
+    await expect(wind).toBeVisible();
+
+    // --- Near the igloo (local centroid within 9 tiles) the tutorial hides mid-window.
+    const start = (await penguins(page))[0]!;
+    const nearIgloo = await page.evaluate(() => {
+      const run = window.__ICICLE__.getState();
+      if (!run) throw new Error("missing run state");
+      const { igloo, door } = run.layout;
+      const dx = door.x - igloo.x;
+      const dy = door.y - igloo.y;
+      const len = Math.hypot(dx, dy) || 1;
+      return { x: igloo.x + (dx / len) * 5.5, y: igloo.y + (dy / len) * 5.5 };
+    });
+    await placePenguin(page, 0, nearIgloo.x, nearIgloo.y);
+    await waitForUi(page, "ui.hud.windTutorial === null");
+    await expect(wind).toHaveCount(0);
+    // Walking back out of range brings it back while the opening window is still open.
+    await placePenguin(page, 0, start.x, start.y);
+    await waitForUi(page, "ui.hud.windTutorial?.visible === true");
+    await expect(wind).toBeVisible();
+
+    // --- Expiry: after the 10 s leg-1 window the card unmounts and the HUD layer is empty.
+    await setSpeed(page, 8);
+    await waitForUi(page, "state.legTime > 10.3 && ui.hud.windTutorial === null", null, 8000);
+    await setSpeed(page, 1);
+    await expect(wind).toHaveCount(0);
+    expect(await visibleTestIds(page)).toEqual(["game-canvas", "mute-toggle", "pause-button"]);
+    expect(await visibleHudChildren(page)).toBe(0);
+    expect((await page.locator(".hud-layer").innerText()).trim()).toBe("");
+
+    // The HUD state from the debug hook agrees: nothing contextual is active any more.
     const hud = (await page.evaluate(() => window.__ICICLE__.getUi())).hud;
+    expect(hud.windTutorial).toBeNull();
     expect(hud.itemCard).toBeNull();
     expect(hud.prompt).toBeNull();
     expect(hud.exitBanner).toBeNull();
@@ -113,8 +227,10 @@ test.describe("HUD invariants: no cold bars, no inventory strip, no screen frost
     await teleportToDoor(page);
     await waitForUi(page, "ui.phase === 'igloo_interior' && ui.hud.phase === 'igloo_interior'");
 
-    // At the spawn mat: canvas + controls + the single exit/intro banner, nothing else.
+    // At the entry mat: canvas + controls + the single exit/intro banner, nothing else
+    // (the field-only wind tutorial is gone in the interior).
     await expect(page.getByTestId("exit-banner")).toBeVisible();
+    await expect(page.getByTestId("wind-tutorial")).toHaveCount(0);
     const atMat = await visibleTestIds(page);
     expect(atMat).toEqual(["exit-banner", "game-canvas", "mute-toggle", "pause-button"]);
     expect(await forbiddenHudElements(page)).toEqual([]);
@@ -172,8 +288,9 @@ test.describe("HUD invariants: no cold bars, no inventory strip, no screen frost
     await waitForUi(page, "ui.hud.boss?.intro === true && ui.hud.banner === null");
 
     // Intro: boss bar + inline "Big Frost awakens!" hint + canvas + controls ONLY.
-    // There is no separate transition banner during the intro any more.
+    // There is no separate transition banner and no wind tutorial during the intro.
     await expect(page.getByTestId("transition-banner")).toHaveCount(0);
+    await expect(page.getByTestId("wind-tutorial")).toHaveCount(0);
     const introHint = page.getByTestId("boss-bar").getByTestId("boss-intro-hint");
     await expect(introHint).toBeVisible();
     await expect(introHint).toHaveText("Big Frost awakens!");

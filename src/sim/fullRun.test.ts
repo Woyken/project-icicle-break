@@ -27,6 +27,7 @@ import {
   STEP_DT,
 } from "./constants";
 import { createRun } from "./createRun";
+import { computeStats, getBasicAttack } from "./items";
 import { checkIglooEntry, enterIgloo, updateCollapse } from "./phases";
 import { distance } from "./math";
 import { step } from "./step";
@@ -46,7 +47,8 @@ const DT = STEP_DT;
 const SMOKE_SEED = 20261229;
 /**
  * Seed for the legitimate, no-mutation full solo run (see header).
- * Measured result with LegitBot: 4887 ticks / 162.90 s sim, 23 kills, 3 igloos, victory.
+ * Measured result with LegitBot: 4857 ticks / 161.90 s sim, 23 kills, 3 igloos, victory
+ * (equipped Snowflake Charm + Hot Skillet, so the melee boss-at-fire path is exercised too).
  */
 const LEGIT_SEED = 20261229;
 
@@ -340,23 +342,7 @@ class RunBot {
 
   /** Hold a campfire at the arena edge and let auto-aim shoot the boss. */
   private bossInputs(state: RunState): Record<number, PlayerInput> {
-    const out = neutralAll(state);
-    const fires = state.bossFires ?? [];
-    if (fires.length === 0) return out;
-    for (const p of state.penguins) {
-      if (p.state !== "normal" && p.state !== "carrying") continue;
-      let best = fires[0]!;
-      let bestD = Math.hypot(best.x - p.x, best.y - p.y);
-      for (const f of fires) {
-        const d = Math.hypot(f.x - p.x, f.y - p.y);
-        if (d < bestD) {
-          best = f;
-          bestD = d;
-        }
-      }
-      if (bestD > 0.45) out[p.id] = groundDirInput(best.x - p.x, best.y - p.y);
-    }
-    return out;
+    return botBossInputs(state);
   }
 }
 
@@ -520,6 +506,7 @@ function botBossInputs(state: RunState): Record<number, PlayerInput> {
   const out = neutralAll(state);
   const fires = state.bossFires ?? [];
   if (fires.length === 0) return out;
+  const boss = state.boss;
   for (const p of state.penguins) {
     if (p.state !== "normal" && p.state !== "carrying") continue;
     let best = fires[0]!;
@@ -531,7 +518,25 @@ function botBossInputs(state: RunState): Record<number, PlayerInput> {
         bestD = d;
       }
     }
-    if (bestD > 0.45) out[p.id] = groundDirInput(best.x - p.x, best.y - p.y);
+    // Hold point: the fire centre for ranged loadouts (the boss stops at the fire edge,
+    // inside every ranged attack's reach). For the melee Hot Skillet, hold 2.4 tiles from
+    // the fire centre toward the boss — still inside the 3.0 fire radius for regen, and
+    // close enough (~2.1 tiles) for the skillet's 2.3 + 1.5 edge reach to connect.
+    let hx = best.x;
+    let hy = best.y;
+    const basic = getBasicAttack(computeStats(p.equipped));
+    if (basic.kind === "melee" && boss && boss.hp > 0 && boss.state !== "dead") {
+      const dx = boss.x - best.x;
+      const dy = boss.y - best.y;
+      const bl = Math.hypot(dx, dy);
+      if (bl > 1e-9) {
+        hx = best.x + (dx / bl) * 2.4;
+        hy = best.y + (dy / bl) * 2.4;
+      }
+    }
+    if (Math.hypot(hx - p.x, hy - p.y) > 0.35) {
+      out[p.id] = groundDirInput(hx - p.x, hy - p.y);
+    }
   }
   return out;
 }
@@ -983,8 +988,9 @@ function exitTimerScenario(seen: Set<SimEventType>): void {
   p1.y = ey;
   p2.x = ex + 0.2;
   p2.y = ey;
-  p3.x = 2;
-  p3.y = 2;
+  // Outside the top exit zone (near the bottom entry side).
+  p3.x = 8;
+  p3.y = 8;
 
   for (let t = 0; t < 40; t++) {
     const ev = step(state, neutralAll(state), DT);

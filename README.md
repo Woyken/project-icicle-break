@@ -32,8 +32,8 @@ Every pull request gets a preview at `https://woyken.github.io/project-icicle-br
 2. Optionally add local penguins in **Base Camp** (up to 6), then **Start run**.
 3. Steer through the storm, let snowballs auto-aim, warm up at fires/shelters and find the igloo.
    The blizzard blows out from the hidden igloo, so walk **into the wind** (the storm eases as you
-   get closer). Stand on its glowing entry ring together, grab an offer inside, then gather on
-   the exit mat.
+   get closer). Stand on its glowing entry ring together, then inside you arrive on the bottom
+   entry mat: grab an offer, open the chest, and gather on the **top exit mat** to leave.
 4. Survive three legs and topple **Big Frost** at the final wreck. Win or wipe, you return to
    the lobby for another run.
 
@@ -53,8 +53,13 @@ and frostbite mechanics are playable on one machine before M3's controller/split
 ## What's in M1 + M2
 
 - **Full run loop:** seeded procedural legs (~30 s treks), 3 legs + boss, collapse transitions,
-  igloo interiors with 3 personal offers, a chest, 10 s majority exit countdown (stops and
-  resets when the majority breaks), results screen, lobby return.
+  igloo interiors entered from the bottom mat and exited through the top mat (smooth zoom-over
+  transition), 3 personal offers, a chest, 10 s majority exit countdown (stops and resets when
+  the majority breaks), results screen, lobby return.
+- **Readable wind compass:** snow, gust streaks, penguin scarf ribbons and breath all stream
+  from the igloo toward you; walking into the wind visibly calms the storm and lights a warm
+  glow, walking away intensifies it; a short arrow tutorial at each leg start shows the initial
+  bearing upwind.
 - **Heat is the only health:** exact drain formula (leg step × ramp × distance factor ×
   optional Blizzard Roar), fires +8/s and shelters +5/s, cold shown only on the penguin model
   through six gradual tiers (calm → chilly → shiver → cold → freezing → critical, with tint,
@@ -145,7 +150,7 @@ docs/         requirements, spec, implementation contracts, reviews
 
 ### Testing & CI/CD
 
-- **399 unit/component tests across 21 files** cover heat math, thaw/carry/frostbite, all 18
+- **448 unit/component tests across 22 files** cover heat math, thaw/carry/frostbite, all 18
   items and set bonuses, weapons + pierce + Flurry, enemy/boss AI, offers/chests/swap, exit
   timer, spawning, leg/room generation, audio mapping/payload budget, HUD models, input mapping,
   camera/boss/weather math, plus a legitimate no-cheat `step()` full-run bot to victory and full

@@ -347,8 +347,14 @@ export interface LegLayout {
 export interface InteriorState {
   width: number;
   height: number;
+  /** Personal offer mats around the room centre. */
   mats: Record<number, Vec2>;
   offerSpots: Record<number, Vec2[]>;
+  /** Where penguins arrive inside the igloo (bottom side of the room). */
+  entry: { x: number; y: number; radius: number };
+  /** Arrival position per penguin id, arranged around the bottom entry mat. */
+  entrySpots: Record<number, Vec2>;
+  /** Exit mat rectangle at the top side of the room. */
   exit: { x: number; y: number; w: number; h: number };
   /** Seconds left on the 10 s exit countdown while a strict majority is in the exit zone. */
   exitTimer: number;

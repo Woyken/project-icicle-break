@@ -17,7 +17,7 @@ export default defineConfig({
   timeout: 45_000,
   expect: { timeout: 10_000 },
   // The Pixi/WebGL game page is render-heavy. CI runners have no GPU (SwiftShader), so
-  // run E2E serially there to keep every test comfortably inside the 30 s budget;
+  // run E2E serially there to keep every test comfortably inside the 45 s timeout;
   // locally (hardware GPU) a few workers in parallel is plenty.
   workers: process.env.CI ? 1 : 4,
   fullyParallel: true,

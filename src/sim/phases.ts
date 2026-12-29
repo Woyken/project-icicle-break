@@ -129,11 +129,19 @@ export function enterIgloo(state: RunState, events: SimEvent[]): void {
     }
     resetLegMotion(p);
 
-    const mat = interior.mats[p.id] ?? { x: interior.width / 2, y: 5.8 };
-    p.x = mat.x;
-    p.y = mat.y;
-    p.facingX = 0;
-    p.facingY = 1;
+    // Arrive on the bottom entry mat and face into the room toward this penguin's mat/offers.
+    const entrySpots = interior.entrySpots ?? {};
+    const entry = interior.entry ?? {
+      x: interior.width / 2,
+      y: interior.height - 1.5,
+      radius: 1.6,
+    };
+    const entrySpot = entrySpots[p.id] ?? entry;
+    p.x = entrySpot.x;
+    p.y = entrySpot.y;
+    const mat = interior.mats[p.id];
+    if (mat) faceToward(p, mat.x, mat.y);
+    else faceToward(p, interior.width / 2, interior.height / 2);
 
     const offerIds = generateOffers(p.equipped, state.rng);
     const spots = interior.offerSpots[p.id] ?? [];

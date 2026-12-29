@@ -386,6 +386,8 @@ class GameSession {
       exitResetUntil: this.exitResetUntil,
       allInUntil: this.allInUntil,
       touch: touchMode(),
+      // Signal read: reflects the committed pause state by the next frame after Esc/P or the HUD button.
+      paused: paused(),
     });
     if (force || !hudEquals(hud(), next)) setHud(next);
   }

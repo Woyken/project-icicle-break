@@ -10,6 +10,7 @@ import {
   OFFER_COUNT,
   OFFER_DISTANCE_FROM_MAT,
   OFFER_EMPTY_CHANCE,
+  ROOM_ENTRY,
   ROOM_EXIT,
   SPAWN_BASE_INTERVAL,
   SPAWN_INTERVAL_RAMP,
@@ -43,17 +44,18 @@ const MAT_SLOTS: Readonly<Record<number, readonly Vec2[] | undefined>> = {
     { x: 5.0, y: 6.3 },
     { x: 11.0, y: 6.3 },
   ],
+  // Back row is nudged right so it clears the top-side exit mat.
   5: [
-    { x: 3.6, y: 3.4 },
-    { x: 8.0, y: 3.4 },
-    { x: 12.4, y: 3.4 },
+    { x: 4.75, y: 3.4 },
+    { x: 8.5, y: 3.4 },
+    { x: 12.25, y: 3.4 },
     { x: 5.2, y: 6.3 },
     { x: 10.8, y: 6.3 },
   ],
   6: [
-    { x: 3.6, y: 3.4 },
-    { x: 8.0, y: 3.4 },
-    { x: 12.4, y: 3.4 },
+    { x: 4.75, y: 3.4 },
+    { x: 8.5, y: 3.4 },
+    { x: 12.25, y: 3.4 },
     { x: 3.6, y: 6.3 },
     { x: 8.0, y: 6.3 },
     { x: 12.4, y: 6.3 },
@@ -67,9 +69,64 @@ const OFFER_ARC: readonly Vec2[] = [
   { x: 1.15, y: 1.0 },
 ];
 
+/**
+ * Arrival formation around the bottom entry mat (offsets relative to ROOM_ENTRY).
+ * Back rows (closer to the room) come first, matching the mat ordering.
+ */
+const FALLBACK_ENTRY_ROW: readonly Vec2[] = [{ x: 0, y: 0 }];
+const ENTRY_SLOTS: Readonly<Record<number, readonly Vec2[] | undefined>> = {
+  1: [{ x: 0, y: 0 }],
+  2: [
+    { x: -0.85, y: 0 },
+    { x: 0.85, y: 0 },
+  ],
+  3: [
+    { x: -1.25, y: 0 },
+    { x: 0, y: 0 },
+    { x: 1.25, y: 0 },
+  ],
+  4: [
+    { x: -0.9, y: -0.55 },
+    { x: 0.9, y: -0.55 },
+    { x: -0.9, y: 0.55 },
+    { x: 0.9, y: 0.55 },
+  ],
+  5: [
+    { x: -1.25, y: -0.55 },
+    { x: 0, y: -0.55 },
+    { x: 1.25, y: -0.55 },
+    { x: -0.65, y: 0.55 },
+    { x: 0.65, y: 0.55 },
+  ],
+  6: [
+    { x: -1.25, y: -0.55 },
+    { x: 0, y: -0.55 },
+    { x: 1.25, y: -0.55 },
+    { x: -1.25, y: 0.55 },
+    { x: 0, y: 0.55 },
+    { x: 1.25, y: 0.55 },
+  ],
+};
+
 function slotsForParty(partySize: number): readonly Vec2[] {
   const size = Math.min(Math.max(Math.floor(partySize), 1), 6);
   return MAT_SLOTS[size] ?? FALLBACK_ROW;
+}
+
+function entrySlotsForParty(partySize: number): readonly Vec2[] {
+  const size = Math.min(Math.max(Math.floor(partySize), 1), 6);
+  return ENTRY_SLOTS[size] ?? FALLBACK_ENTRY_ROW;
+}
+
+/**
+ * Arrival position for penguin `index` in a party of `partySize`, around the bottom-side
+ * entry mat. Back-row slots are assigned first, then front-row slots.
+ */
+export function entrySpotFor(index: number, partySize: number): Vec2 {
+  const slots = entrySlotsForParty(partySize);
+  const slotIndex = Math.min(Math.max(Math.floor(index), 0), slots.length - 1);
+  const offset = slots[slotIndex] ?? FALLBACK_ENTRY_ROW[0] ?? { x: 0, y: 0 };
+  return { x: ROOM_ENTRY.x + offset.x, y: ROOM_ENTRY.y + offset.y };
 }
 
 /**
@@ -89,6 +146,7 @@ export function createInterior(penguinIds: number[], rng?: Rng): InteriorState {
   const partySize = penguinIds.length;
   const mats: Record<number, Vec2> = {};
   const offerSpots: Record<number, Vec2[]> = {};
+  const entrySpots: Record<number, Vec2> = {};
   penguinIds.forEach((id, index) => {
     const mat = matPosition(index, partySize);
     mats[id] = mat;
@@ -96,12 +154,15 @@ export function createInterior(penguinIds: number[], rng?: Rng): InteriorState {
       x: mat.x + offset.x,
       y: mat.y + offset.y,
     }));
+    entrySpots[id] = entrySpotFor(index, partySize);
   });
   return {
     width: INTERIOR_WIDTH,
     height: INTERIOR_HEIGHT,
     mats,
     offerSpots,
+    entry: { ...ROOM_ENTRY },
+    entrySpots,
     exit: { ...ROOM_EXIT },
     exitTimer: EXIT_COUNTDOWN,
     exitRunning: false,
