@@ -27,6 +27,7 @@ import { EXIT_COUNTDOWN, STEP_DT } from "../sim/constants";
 import { step } from "../sim/step";
 import type { PlayerInput, RunPhase, RunResult, RunState, SimEvent } from "../sim/types";
 import { InputManager } from "../input/inputManager";
+import { localControls } from "./appState";
 import * as audioBridge from "./audioBridge";
 import { touchMode } from "./inputMode";
 import {
@@ -308,6 +309,7 @@ class GameSession {
     }
     this.input = new InputManager({
       getLocalIds: () => this.localIds,
+      getControls: () => localControls(),
       isActive: () => this.isPlaying(),
       onPause: () => this.togglePause(),
     });
@@ -885,6 +887,7 @@ class GameSession {
     const next = buildHudSnapshot({
       state: this.state,
       localIds: this.localIds,
+      controls: localControls(),
       interiorEnteredAt: this.interiorEnteredAt,
       exitResetUntil: this.exitResetUntil,
       allInUntil: this.allInUntil,

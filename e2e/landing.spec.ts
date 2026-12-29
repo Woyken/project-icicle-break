@@ -4,6 +4,7 @@ import {
   expectNoHorizontalOverflow,
   isDesktopProject,
   isMobileProject,
+  joinFirstPenguin,
   openApp,
   test,
 } from "./helpers/icicle";
@@ -69,12 +70,15 @@ test.describe("landing screen", () => {
     await nameInput.click();
     await expect(page.getByText("Sound on — cozy up the volume")).toBeVisible({ timeout: 5000 });
 
-    // Fill the name, press Enter (form submit) → Lobby shows the committed name.
+    // Fill the name, press Enter (form submit) → Lobby starts empty until a control is clicked.
     await nameInput.fill("Aurora");
     await nameInput.press("Enter");
     await expect(page.locator('[data-screen="lobby"]')).toBeVisible();
-    await expect(page.getByTestId("start-run")).toBeVisible();
+    await expect(page.getByTestId("join-slot")).toBeVisible();
+    await expect(page.getByTestId("start-run")).toBeDisabled();
+    await joinFirstPenguin(page);
     await expect(page.getByTestId("party-name-0")).toHaveValue("Aurora");
+    await expect(page.getByTestId("start-run")).toBeEnabled();
     await expectNoHorizontalOverflow(page, "lobby after Play");
   });
 
@@ -91,9 +95,10 @@ test.describe("landing screen", () => {
     await expect(page.locator('[data-screen="landing"]')).toBeVisible();
     await expect(page.getByTestId("name-input")).toHaveValue("Frosty");
 
-    // Play uses the persisted name, and the lobby shows it as P1.
+    // Play uses the persisted name, and the first penguin to join gets it as P1.
     await page.getByTestId("play-button").click();
     await expect(page.locator('[data-screen="lobby"]')).toBeVisible();
+    await joinFirstPenguin(page);
     await expect(page.getByTestId("party-name-0")).toHaveValue("Frosty");
     await expectNoHorizontalOverflow(page, "landing/lobby after reload");
   });
@@ -104,6 +109,7 @@ test.describe("landing screen", () => {
     await nameInput.fill("   ");
     await page.getByTestId("play-button").click();
     await expect(page.locator('[data-screen="lobby"]')).toBeVisible();
+    await joinFirstPenguin(page);
     await expect(page.getByTestId("party-name-0")).toHaveValue("Pip");
   });
 

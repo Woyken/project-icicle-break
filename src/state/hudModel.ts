@@ -16,6 +16,7 @@ import {
   ITEM_PICKUP_RANGE,
   THAW_RANGE,
 } from "../sim/constants";
+import { defaultControlForIndex, type ControlId } from "../input/mapping";
 import { comparePickup, SET_NAMES, SLOT_LABELS } from "../sim/items";
 import { distance } from "../sim/math";
 import type { GroundItem, ItemId, ItemSet, Penguin, RunPhase, RunState } from "../sim/types";
@@ -58,11 +59,27 @@ export interface ItemCardModel {
   setLines: SetInfoLine[];
 }
 
+/**
+ * Control assigned to a local slot. Explicit seats win; without them (legacy
+ * callers/tests) P1 is touch on touch devices, otherwise classic index defaults.
+ */
+function controlForOwner(
+  ownerIndex: number,
+  touch: boolean,
+  controls?: readonly ControlId[],
+): ControlId {
+  const explicit = controls?.[ownerIndex];
+  if (explicit) return explicit;
+  if (ownerIndex === 0 && touch) return "touch";
+  return defaultControlForIndex(ownerIndex);
+}
+
 export function buildItemCard(
   penguin: Penguin,
   itemId: ItemId,
   ownerIndex: number,
   touch = false,
+  control?: ControlId,
 ): ItemCardModel {
   const comparison = comparePickup(penguin.equipped, itemId);
   const item = comparison.item;
@@ -72,8 +89,8 @@ export function buildItemCard(
     ownerIndex,
     ownerName: penguin.name,
     ownerColor: colorHex(penguin.colorIndex),
-    // Touch sessions show "Use" for P1; P2 keeps Enter and P3+ keep gamepad A.
-    promptKey: promptKeyFor(ownerIndex, touch),
+    // Keycap follows the seat's actual control (touch = "Use", arrows = "Enter"…).
+    promptKey: control ? promptKeyFor(control) : promptKeyFor(ownerIndex, touch),
     itemId,
     name: item.name,
     set: item.set,
@@ -103,6 +120,7 @@ export function pickItemCard(
   state: RunState,
   localIds: readonly number[],
   touch = false,
+  controls?: readonly ControlId[],
 ): ItemCardModel | null {
   if (state.phase !== "field" && state.phase !== "igloo_interior") return null;
   let best: { penguin: Penguin; item: GroundItem; dist: number; ownerIndex: number } | null = null;
@@ -125,7 +143,13 @@ export function pickItemCard(
     }
   }
   if (!best) return null;
-  return buildItemCard(best.penguin, best.item.itemId, best.ownerIndex, touch);
+  return buildItemCard(
+    best.penguin,
+    best.item.itemId,
+    best.ownerIndex,
+    touch,
+    controlForOwner(best.ownerIndex, touch, controls),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -199,6 +223,7 @@ export function pickPrompt(
   state: RunState,
   localIds: readonly number[],
   touch = false,
+  controls?: readonly ControlId[],
 ): ContextPrompt | null {
   if (state.phase !== "field" && state.phase !== "igloo_interior" && state.phase !== "boss") {
     return null;
@@ -206,7 +231,7 @@ export function pickPrompt(
   for (let ownerIndex = 0; ownerIndex < localIds.length; ownerIndex++) {
     const penguin = state.penguins.find((p) => p.id === localIds[ownerIndex]);
     if (!penguin) continue;
-    const key = promptKeyFor(ownerIndex, touch);
+    const key = promptKeyFor(controlForOwner(ownerIndex, touch, controls));
 
     if (penguin.state === "carrying" && penguin.carryingId !== null) {
       const carried = state.penguins.find((p) => p.id === penguin.carryingId);
@@ -397,6 +422,8 @@ export const EMPTY_HUD: HudSnapshot = {
 export interface HudInput {
   state: RunState | null;
   localIds: readonly number[];
+  /** Control per local slot (aligned with localIds) for keycap hints. */
+  controls?: readonly ControlId[];
   /** state.time when the party entered the current igloo interior (-1 = none). */
   interiorEnteredAt: number;
   /** state.time until which the "Timer reset" flash stays visible. */
@@ -579,8 +606,8 @@ export function buildHudSnapshot(input: HudInput): HudSnapshot {
     };
   }
   const touch = input.touch === true;
-  const itemCard = pickItemCard(state, localIds, touch);
-  const prompt = itemCard ? null : pickPrompt(state, localIds, touch);
+  const itemCard = pickItemCard(state, localIds, touch, input.controls);
+  const prompt = itemCard ? null : pickPrompt(state, localIds, touch, input.controls);
   // Banners are mutually exclusive: the interior exit banner yields to any transition banner.
   const exitBanner = banner ? null : buildExitBanner(state, input);
   return {

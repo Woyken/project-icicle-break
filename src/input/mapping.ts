@@ -1,23 +1,136 @@
 /**
- * Pure input mapping helpers (keyboard + gamepad → per-penguin controls).
+ * Pure input mapping helpers (keyboard + gamepad + touch → per-penguin controls).
  * DOM event wiring lives in inputManager.ts; everything here is unit-testable.
  *
- * Local slot 0 = P1, slot 1 = P2, slots 2..5 = gamepads 2..5.
- *   P1: WASD + E / Space.
- *   Solo (1 local penguin): arrows also move P1 and Enter / NumpadEnter / ShiftRight interact.
- *   P2+ (2+ local penguins): arrows move P2, Enter / NumpadEnter / ShiftRight interact.
- *   Gamepads: pad index → local slot index; left stick / D-pad + South (button 0).
+ * Single-device seats are explicit, claimable control sources ("controls"):
+ *   - "wasd"   WASD + E / Space
+ *   - "arrows" Arrows + Enter / NumpadEnter / Right Shift
+ *   - "padN"   gamepad with navigator index N (left stick / D-pad + South/A)
+ *   - "touch"  virtual stick + USE button
+ * A penguin's local slot (P1..P6 = join order) is independent of its control, so
+ * P1 can be on a gamepad, arrows, WASD or touch. A solo penguin additionally gets
+ * the other keyboard cluster + touch as a convenience fallback.
  */
 
 export const MAX_LOCAL_PENGUINS = 6;
+/** Number of gamepad join tiles offered in the lobby (standard browser max is 4). */
+export const GAMEPAD_SEAT_COUNT = 4;
+export const MAX_PAD_INDEX = 5;
 
 export type MoveAction = "up" | "down" | "left" | "right";
 export type ControlAction = MoveAction | "interact";
+export type KeyboardControl = "wasd" | "arrows";
+export type ControlId = KeyboardControl | `pad${number}` | "touch";
+export type KeyScheme = KeyboardControl | "solo";
+
+export const KEYBOARD_CONTROLS: readonly KeyboardControl[] = ["wasd", "arrows"];
+export const DEFAULT_CONTROLS: readonly ControlId[] = [
+  "wasd",
+  "arrows",
+  "pad0",
+  "pad1",
+  "pad2",
+  "pad3",
+];
+/** Fallback preference order when adding a seat without an explicit control. */
+export const CONTROL_PREFERENCE: readonly ControlId[] = [
+  "wasd",
+  "arrows",
+  "pad0",
+  "pad1",
+  "pad2",
+  "pad3",
+];
+
+export function padControl(index: number): ControlId {
+  return `pad${Math.max(0, Math.min(MAX_PAD_INDEX, Math.trunc(index)))}` as ControlId;
+}
+
+/** Returns the gamepad index for a "padN" control, else null. */
+export function parsePadControl(control: ControlId): number | null {
+  if (!control.startsWith("pad")) return null;
+  const n = Number(control.slice(3));
+  return Number.isInteger(n) && n >= 0 && n <= MAX_PAD_INDEX ? n : null;
+}
+
+export function isKeyboardControl(control: ControlId): control is KeyboardControl {
+  return control === "wasd" || control === "arrows";
+}
+
+export function isValidControlId(value: unknown): value is ControlId {
+  if (typeof value !== "string") return false;
+  if (value === "wasd" || value === "arrows" || value === "touch") return true;
+  return /^pad[0-5]$/.test(value);
+}
+
+/** Legacy index → control defaults (P1 WASD, P2 Arrows, P3+ pads 1..4). */
+export function defaultControlForIndex(index: number): ControlId {
+  return DEFAULT_CONTROLS[Math.max(0, index) % DEFAULT_CONTROLS.length]!;
+}
+
+/** Human label ("WASD", "Arrows", "Gamepad", "Touch"). */
+export function controlLabel(control: ControlId): string {
+  if (parsePadControl(control) !== null) return "Gamepad";
+  if (control === "wasd") return "WASD";
+  if (control === "arrows") return "Arrows";
+  return "Touch";
+}
+
+/** Compact interaction keycap for a control ("E", "Enter", "A", "Use"). */
+export function interactKeyLabel(control: ControlId): string {
+  if (parsePadControl(control) !== null) return "A";
+  if (control === "wasd") return "E";
+  if (control === "arrows") return "Enter";
+  return "Use";
+}
 
 export interface KeyBinding {
-  /** 0-based local penguin slot. */
-  player: number;
+  /** Which keyboard cluster the key belongs to. */
+  scheme: KeyboardControl;
   action: ControlAction;
+}
+
+/** Resolves a KeyboardEvent.code against a keyboard cluster (or "solo" = both clusters). */
+export function resolveKey(code: string, scheme: KeyScheme): KeyBinding | null {
+  const wasd = scheme === "wasd" || scheme === "solo";
+  const arrows = scheme === "arrows" || scheme === "solo";
+  if (wasd) {
+    switch (code) {
+      case "KeyW":
+        return { scheme: "wasd", action: "up" };
+      case "KeyS":
+        return { scheme: "wasd", action: "down" };
+      case "KeyA":
+        return { scheme: "wasd", action: "left" };
+      case "KeyD":
+        return { scheme: "wasd", action: "right" };
+      case "KeyE":
+      case "Space":
+        return { scheme: "wasd", action: "interact" };
+    }
+  }
+  if (arrows) {
+    switch (code) {
+      case "ArrowUp":
+        return { scheme: "arrows", action: "up" };
+      case "ArrowDown":
+        return { scheme: "arrows", action: "down" };
+      case "ArrowLeft":
+        return { scheme: "arrows", action: "left" };
+      case "ArrowRight":
+        return { scheme: "arrows", action: "right" };
+      case "Enter":
+      case "NumpadEnter":
+      case "ShiftRight":
+        return { scheme: "arrows", action: "interact" };
+    }
+  }
+  return null;
+}
+
+/** True when the code is any gameplay key (used to decide preventDefault). */
+export function isGameKey(code: string): boolean {
+  return resolveKey(code, "solo") !== null;
 }
 
 export interface ControlState {
@@ -39,43 +152,6 @@ export function emptyControl(): ControlState {
   return { moveX: 0, moveY: 0, interact: false };
 }
 
-/** Resolves a KeyboardEvent.code to a local penguin slot + action for the current party size. */
-export function resolveKey(code: string, localCount: number): KeyBinding | null {
-  const duo = localCount >= 2;
-  switch (code) {
-    case "KeyW":
-      return { player: 0, action: "up" };
-    case "KeyS":
-      return { player: 0, action: "down" };
-    case "KeyA":
-      return { player: 0, action: "left" };
-    case "KeyD":
-      return { player: 0, action: "right" };
-    case "KeyE":
-    case "Space":
-      return { player: 0, action: "interact" };
-    case "ArrowUp":
-      return { player: duo ? 1 : 0, action: "up" };
-    case "ArrowDown":
-      return { player: duo ? 1 : 0, action: "down" };
-    case "ArrowLeft":
-      return { player: duo ? 1 : 0, action: "left" };
-    case "ArrowRight":
-      return { player: duo ? 1 : 0, action: "right" };
-    case "Enter":
-    case "NumpadEnter":
-    case "ShiftRight":
-      return { player: duo ? 1 : 0, action: "interact" };
-    default:
-      return null;
-  }
-}
-
-/** True when the code is any gameplay key (used to decide preventDefault). */
-export function isGameKey(code: string): boolean {
-  return resolveKey(code, 2) !== null;
-}
-
 function clampStick(x: number, y: number): { moveX: number; moveY: number } {
   const length = Math.hypot(x, y);
   if (!Number.isFinite(length) || length === 0) return { moveX: 0, moveY: 0 };
@@ -88,11 +164,10 @@ function round4(value: number): number {
   return Object.is(rounded, -0) ? 0 : rounded;
 }
 
-/** Keyboard-only controls for one local slot given the set of currently held codes. */
+/** Keyboard-only controls for one seat given the set of currently held codes. */
 export function keyboardControls(
   heldCodes: Iterable<string>,
-  playerIndex: number,
-  localCount: number,
+  scheme: KeyScheme,
 ): ControlState | null {
   let up = false;
   let down = false;
@@ -101,8 +176,8 @@ export function keyboardControls(
   let interact = false;
   let matched = false;
   for (const code of heldCodes) {
-    const binding = resolveKey(code, localCount);
-    if (!binding || binding.player !== playerIndex) continue;
+    const binding = resolveKey(code, scheme);
+    if (!binding) continue;
     matched = true;
     switch (binding.action) {
       case "up":
@@ -234,15 +309,32 @@ export function sampleInteractLatch(latch: InteractLatch): boolean {
   return value;
 }
 
-/** Maps a list of connected gamepads to local slot controls keyed by pad index. */
-export function gamepadsToSlots(
+/**
+ * Reads the gamepad bound to `padIndex` from a navigator.getGamepads()-like list.
+ * Returns neutral controls when that pad is missing/disconnected.
+ */
+export function readPad(
   pads: readonly (GamepadLike | null | undefined)[],
-): (ControlState | null)[] {
-  const slots: (ControlState | null)[] = [];
+  padIndex: number,
+): ControlState {
+  if (!Number.isFinite(padIndex) || padIndex < 0 || padIndex > MAX_PAD_INDEX) return emptyControl();
+  const direct = pads[padIndex];
+  if (direct && direct.connected !== false && direct.index === padIndex) return readGamepad(direct);
+  for (const gp of pads) {
+    if (gp && gp.connected !== false && gp.index === padIndex) return readGamepad(gp);
+  }
+  return emptyControl();
+}
+
+/** Maps a list of connected gamepads to controls keyed by pad index ("padN"). */
+export function gamepadsToControls(
+  pads: readonly (GamepadLike | null | undefined)[],
+): Record<string, ControlState> {
+  const out: Record<string, ControlState> = {};
   for (const gp of pads) {
     if (!gp || gp.connected === false) continue;
-    if (gp.index < 0 || gp.index >= MAX_LOCAL_PENGUINS) continue;
-    slots[gp.index] = readGamepad(gp);
+    if (!Number.isInteger(gp.index) || gp.index < 0 || gp.index > MAX_PAD_INDEX) continue;
+    out[padControl(gp.index)] = readGamepad(gp);
   }
-  return slots;
+  return out;
 }

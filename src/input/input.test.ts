@@ -1,11 +1,17 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   combineControls,
+  controlLabel,
   createInteractLatch,
-  gamepadsToSlots,
+  gamepadsToControls,
+  interactKeyLabel,
+  isGameKey,
   keyboardControls,
+  padControl,
+  parsePadControl,
   pressInteractLatch,
   readGamepad,
+  readPad,
   releaseInteractLatch,
   resetInteractLatch,
   resolveKey,
@@ -21,67 +27,95 @@ function pad(index: number, opts: { axes?: number[]; pressed?: number[] } = {}):
   return { index, connected: true, axes: opts.axes ?? [0, 0, 0, 0], buttons };
 }
 
-describe("keyboard mapping", () => {
-  it("maps P1 to WASD + E / Space", () => {
-    expect(resolveKey("KeyW", 1)).toEqual({ player: 0, action: "up" });
-    expect(resolveKey("KeyA", 1)).toEqual({ player: 0, action: "left" });
-    expect(resolveKey("KeyS", 1)).toEqual({ player: 0, action: "down" });
-    expect(resolveKey("KeyD", 1)).toEqual({ player: 0, action: "right" });
-    expect(resolveKey("KeyE", 1)).toEqual({ player: 0, action: "interact" });
-    expect(resolveKey("Space", 1)).toEqual({ player: 0, action: "interact" });
+describe("keyboard mapping (explicit keyboard clusters)", () => {
+  it("maps the WASD cluster to WASD + E / Space", () => {
+    expect(resolveKey("KeyW", "wasd")).toEqual({ scheme: "wasd", action: "up" });
+    expect(resolveKey("KeyA", "wasd")).toEqual({ scheme: "wasd", action: "left" });
+    expect(resolveKey("KeyS", "wasd")).toEqual({ scheme: "wasd", action: "down" });
+    expect(resolveKey("KeyD", "wasd")).toEqual({ scheme: "wasd", action: "right" });
+    expect(resolveKey("KeyE", "wasd")).toEqual({ scheme: "wasd", action: "interact" });
+    expect(resolveKey("Space", "wasd")).toEqual({ scheme: "wasd", action: "interact" });
+    expect(resolveKey("ArrowUp", "wasd")).toBeNull();
+    expect(resolveKey("Enter", "wasd")).toBeNull();
   });
 
-  it("lets arrows + Enter drive P1 when solo", () => {
-    expect(resolveKey("ArrowUp", 1)).toEqual({ player: 0, action: "up" });
-    expect(resolveKey("ArrowDown", 1)).toEqual({ player: 0, action: "down" });
-    expect(resolveKey("ArrowLeft", 1)).toEqual({ player: 0, action: "left" });
-    expect(resolveKey("ArrowRight", 1)).toEqual({ player: 0, action: "right" });
-    expect(resolveKey("Enter", 1)).toEqual({ player: 0, action: "interact" });
-    expect(resolveKey("NumpadEnter", 1)).toEqual({ player: 0, action: "interact" });
-    expect(resolveKey("ShiftRight", 1)).toEqual({ player: 0, action: "interact" });
+  it("maps the Arrows cluster to arrows + Enter / NumpadEnter / Right Shift", () => {
+    expect(resolveKey("ArrowUp", "arrows")).toEqual({ scheme: "arrows", action: "up" });
+    expect(resolveKey("ArrowDown", "arrows")).toEqual({ scheme: "arrows", action: "down" });
+    expect(resolveKey("ArrowLeft", "arrows")).toEqual({ scheme: "arrows", action: "left" });
+    expect(resolveKey("ArrowRight", "arrows")).toEqual({ scheme: "arrows", action: "right" });
+    expect(resolveKey("Enter", "arrows")).toEqual({ scheme: "arrows", action: "interact" });
+    expect(resolveKey("NumpadEnter", "arrows")).toEqual({ scheme: "arrows", action: "interact" });
+    expect(resolveKey("ShiftRight", "arrows")).toEqual({ scheme: "arrows", action: "interact" });
+    expect(resolveKey("KeyW", "arrows")).toBeNull();
+    expect(resolveKey("Space", "arrows")).toBeNull();
   });
 
-  it("hands arrows + Enter / ShiftRight to P2 when there are 2+ local penguins", () => {
-    expect(resolveKey("ArrowUp", 2)).toEqual({ player: 1, action: "up" });
-    expect(resolveKey("ArrowLeft", 3)).toEqual({ player: 1, action: "left" });
-    expect(resolveKey("Enter", 2)).toEqual({ player: 1, action: "interact" });
-    expect(resolveKey("NumpadEnter", 2)).toEqual({ player: 1, action: "interact" });
-    expect(resolveKey("ShiftRight", 2)).toEqual({ player: 1, action: "interact" });
-    // P1 keeps WASD + E / Space.
-    expect(resolveKey("KeyW", 2)).toEqual({ player: 0, action: "up" });
-    expect(resolveKey("KeyE", 2)).toEqual({ player: 0, action: "interact" });
+  it("lets solo accept both keyboard clusters", () => {
+    expect(resolveKey("ArrowUp", "solo")).toEqual({ scheme: "arrows", action: "up" });
+    expect(resolveKey("KeyW", "solo")).toEqual({ scheme: "wasd", action: "up" });
+    expect(resolveKey("Enter", "solo")).toEqual({ scheme: "arrows", action: "interact" });
+    expect(resolveKey("Space", "solo")).toEqual({ scheme: "wasd", action: "interact" });
+    expect(isGameKey("ShiftRight")).toBe(true);
+    expect(isGameKey("KeyQ")).toBe(false);
   });
 
   it("ignores unrelated keys", () => {
-    expect(resolveKey("KeyQ", 1)).toBeNull();
-    expect(resolveKey("Tab", 1)).toBeNull();
-    expect(resolveKey("ShiftLeft", 2)).toBeNull();
+    expect(resolveKey("KeyQ", "solo")).toBeNull();
+    expect(resolveKey("Tab", "wasd")).toBeNull();
+    expect(resolveKey("ShiftLeft", "arrows")).toBeNull();
   });
 
-  it("builds normalized keyboard movement and held interact per slot", () => {
-    const held = ["KeyW", "KeyD", "KeyE"];
-    const p1 = keyboardControls(held, 0, 1);
-    expect(p1).not.toBeNull();
-    expect(p1!.moveX).toBeCloseTo(Math.SQRT1_2, 5);
-    expect(p1!.moveY).toBeCloseTo(-Math.SQRT1_2, 5);
-    expect(p1!.interact).toBe(true);
-    expect(keyboardControls(held, 1, 1)).toBeNull();
+  it("builds normalized movement and held interact per keyboard seat", () => {
+    const held = ["KeyW", "KeyD", "KeyE", "ArrowLeft", "ArrowDown", "Enter"];
+    const wasd = keyboardControls(held, "wasd");
+    expect(wasd).not.toBeNull();
+    expect(wasd!.moveX).toBeCloseTo(Math.SQRT1_2, 5);
+    expect(wasd!.moveY).toBeCloseTo(-Math.SQRT1_2, 5);
+    expect(wasd!.interact).toBe(true);
 
-    // With two players, arrows belong to P2.
-    const duo = keyboardControls(["ArrowLeft", "ArrowDown", "Enter", "KeyD"], 1, 2);
-    expect(duo!.moveX).toBeCloseTo(-Math.SQRT1_2, 5);
-    expect(duo!.moveY).toBeCloseTo(Math.SQRT1_2, 5);
-    expect(duo!.interact).toBe(true);
-    const p1Duo = keyboardControls(["ArrowLeft", "ArrowDown", "Enter", "KeyD"], 0, 2);
-    expect(p1Duo).toEqual({ moveX: 1, moveY: 0, interact: false });
+    // The same held keys give arrows their own independent seat.
+    const arrows = keyboardControls(held, "arrows");
+    expect(arrows!.moveX).toBeCloseTo(-Math.SQRT1_2, 5);
+    expect(arrows!.moveY).toBeCloseTo(Math.SQRT1_2, 5);
+    expect(arrows!.interact).toBe(true);
+
+    // Unpressed cluster returns null; "solo" unions both clusters.
+    expect(keyboardControls(["KeyD"], "arrows")).toBeNull();
+    const solo = keyboardControls(["KeyW", "ArrowRight"], "solo");
+    expect(solo!.moveX).toBeCloseTo(Math.SQRT1_2, 5);
+    expect(solo!.moveY).toBeCloseTo(-Math.SQRT1_2, 5);
   });
 
   it("opposite keys cancel out", () => {
-    expect(keyboardControls(["KeyA", "KeyD"], 0, 1)).toEqual({
+    expect(keyboardControls(["KeyA", "KeyD"], "wasd")).toEqual({
       moveX: 0,
       moveY: 0,
       interact: false,
     });
+  });
+});
+
+describe("control ids / labels", () => {
+  it("labels every control source and its interact key", () => {
+    expect(controlLabel("wasd")).toBe("WASD");
+    expect(controlLabel("arrows")).toBe("Arrows");
+    expect(controlLabel("pad0")).toBe("Gamepad");
+    expect(controlLabel("pad3")).toBe("Gamepad");
+    expect(controlLabel("touch")).toBe("Touch");
+    expect(interactKeyLabel("wasd")).toBe("E");
+    expect(interactKeyLabel("arrows")).toBe("Enter");
+    expect(interactKeyLabel("pad2")).toBe("A");
+    expect(interactKeyLabel("touch")).toBe("Use");
+  });
+
+  it("round-trips gamepad control ids", () => {
+    expect(padControl(0)).toBe("pad0");
+    expect(padControl(3)).toBe("pad3");
+    expect(padControl(99)).toBe("pad5");
+    expect(parsePadControl("pad2")).toBe(2);
+    expect(parsePadControl("wasd")).toBeNull();
+    expect(parsePadControl("touch")).toBeNull();
   });
 });
 
@@ -122,14 +156,24 @@ describe("gamepad mapping", () => {
     });
   });
 
-  it("maps pad index to the same local penguin slot", () => {
-    const slots = gamepadsToSlots([null, pad(1, { pressed: [0] }), null, pad(3, { axes: [0, 1] })]);
-    expect(slots[0]).toBeUndefined();
-    expect(slots[1]?.interact).toBe(true);
-    expect(slots[2]).toBeUndefined();
-    expect(slots[3]?.moveY).toBe(1);
-    // Pads beyond the six-penguin cap are ignored.
-    expect(gamepadsToSlots([pad(6, { pressed: [0] })])[6]).toBeUndefined();
+  it("binds gamepads by pad index, independent of penguin slot", () => {
+    const pads = [null, pad(1, { pressed: [0] }), null, pad(3, { axes: [0, 1] })];
+    expect(readPad(pads, 0)).toEqual({ moveX: 0, moveY: 0, interact: false });
+    expect(readPad(pads, 1)?.interact).toBe(true);
+    expect(readPad(pads, 3)?.moveY).toBe(1);
+    // Falls back to scanning by pad.index when array positions are sparse.
+    expect(readPad([pad(2, { axes: [1, 0] })], 2)?.moveX).toBe(1);
+    // A disconnected pad yields neutral controls.
+    expect(readPad([{ index: 0, connected: false }], 0)).toEqual({
+      moveX: 0,
+      moveY: 0,
+      interact: false,
+    });
+
+    const controls = gamepadsToControls([null, pad(1, { pressed: [0] }), pad(2, { axes: [0, 1] })]);
+    expect(Object.keys(controls).sort()).toEqual(["pad1", "pad2"]);
+    expect(controls.pad1?.interact).toBe(true);
+    expect(controls.pad2?.moveY).toBe(1);
   });
 });
 

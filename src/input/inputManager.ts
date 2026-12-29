@@ -1,8 +1,12 @@
 /**
- * DOM input manager for the local party (up to 6 penguins):
- *   - window keydown/keyup (WASD, arrows, E/Space, Enter, ShiftRight) + Esc/P pause
- *   - polled gamepads (pad index → local slot)
- *   - touch stick / interact fed by TouchControls
+ * DOM input manager for the local party (up to 6 penguins).
+ *
+ * Each local penguin seat has an explicit control assigned in the lobby
+ * (WASD, Arrows, a gamepad, or touch), so P1 can be on any of them.
+ *   - window keydown/keyup (both keyboard clusters, Esc/P pause)
+ *   - polled gamepads, read by the seat's pad index
+ *   - touch stick / interact fed by TouchControls (touch seat)
+ * A solo penguin also accepts the other keyboard cluster + touch as a fallback.
  * Produces a fresh Record<penguinId, PlayerInput> on every sim tick sample.
  */
 
@@ -10,23 +14,30 @@ import type { PlayerInput } from "../sim/types";
 import {
   combineControls,
   createInteractLatch,
+  defaultControlForIndex,
   emptyControl,
-  gamepadsToSlots,
+  isKeyboardControl,
   keyboardControls,
   PAUSE_KEYS,
+  parsePadControl,
   pressInteractLatch,
+  readPad,
   releaseInteractLatch,
   resetInteractLatch,
   resolveKey,
   sampleInteractLatch,
+  type ControlId,
   type ControlState,
   type GamepadLike,
   type InteractLatch,
+  type KeyScheme,
 } from "./mapping";
 
 export interface InputManagerOptions {
   /** Live local penguin ids (1..n). Slot i maps to ids[i]. */
   getLocalIds: () => readonly number[];
+  /** Control bound to each local slot, aligned with getLocalIds(). */
+  getControls: () => readonly ControlId[];
   /** Gameplay input is only sampled while true (in game, not paused, not on results). */
   isActive: () => boolean;
   /** Esc / P pressed in game. */
@@ -115,8 +126,9 @@ export class InputManager {
   sample(): Record<number, PlayerInput> {
     const ids = this.opts.getLocalIds();
     const localCount = Math.max(0, Math.min(6, ids.length));
+    const controls = this.opts.getControls();
     const active = this.opts.isActive();
-    const pads: (ControlState | null)[] = active ? this.readPads() : [];
+    const pads = active ? this.readPads() : [];
     // Consume the touch USE pulse once per sample (only while gameplay input is live).
     const touchInteract = active ? sampleInteractLatch(this.interactLatch) : false;
     const touchPart: ControlState = {
@@ -126,37 +138,44 @@ export class InputManager {
     };
     const out: Record<number, PlayerInput> = {};
     this.seq = (this.seq + 1) & 0xffff;
+    const solo = localCount === 1;
     for (let i = 0; i < localCount; i++) {
       const id = ids[i];
       if (id === undefined) continue;
-      let controls = emptyControl();
+      const control = controls[i] ?? defaultControlForIndex(i);
+      let controlsState = emptyControl();
       if (active) {
-        const parts: (ControlState | null)[] = [
-          keyboardControls(this.held, i, localCount),
-          pads[i] ?? null,
-          i === 0 ? touchPart : null,
-        ];
-        controls = combineControls(parts);
+        const parts: (ControlState | null)[] = [];
+        // Solo convenience: both keyboard clusters drive the only penguin.
+        const keyboardScheme: KeyScheme | null = solo
+          ? "solo"
+          : isKeyboardControl(control)
+            ? control
+            : null;
+        if (keyboardScheme) parts.push(keyboardControls(this.held, keyboardScheme));
+        const padIndex = parsePadControl(control);
+        if (padIndex !== null) parts.push(readPad(pads, padIndex));
+        // Touch drives the touch seat; also the only local penguin (solo devices).
+        if (control === "touch" || (solo && i === 0)) parts.push(touchPart);
+        controlsState = combineControls(parts);
       }
       out[id] = {
         seq: this.seq,
-        moveX: controls.moveX,
-        moveY: controls.moveY,
-        interact: controls.interact,
+        moveX: controlsState.moveX,
+        moveY: controlsState.moveY,
+        interact: controlsState.interact,
       };
     }
     return out;
   }
 
-  private readPads(): (ControlState | null)[] {
+  private readPads(): (GamepadLike | null | undefined)[] {
     if (typeof navigator === "undefined" || typeof navigator.getGamepads !== "function") return [];
-    let list: (Gamepad | null)[] = [];
     try {
-      list = navigator.getGamepads() ?? [];
+      return (navigator.getGamepads() ?? []) as unknown as (GamepadLike | null | undefined)[];
     } catch {
       return [];
     }
-    return gamepadsToSlots(list as unknown as (GamepadLike | null)[]);
   }
 
   // ------------------------------------------------------------- listeners
@@ -169,7 +188,7 @@ export class InputManager {
       if (!event.repeat) this.opts.onPause?.();
       return;
     }
-    if (!resolveKey(code, 2)) return;
+    if (!resolveKey(code, "solo")) return;
     // Game keys never scroll the page or activate stray focused buttons.
     event.preventDefault();
     if (event.repeat) return;

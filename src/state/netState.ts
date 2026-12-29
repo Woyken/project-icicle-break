@@ -26,7 +26,7 @@ import type { NetRosterEntry } from "../net/protocol";
 import { buildJoinUrl, parseRoomFromSearch, sanitizeRoomId } from "../net/room";
 import { createRun } from "../sim/createRun";
 import * as audioBridge from "./audioBridge";
-import { partyForRun, replaceParty, screen, setScreen } from "./appState";
+import { ensureLocalSeat, partyForRun, replaceParty, screen, setScreen } from "./appState";
 import {
   createFailedModal,
   generateQrDataUrl,
@@ -290,8 +290,12 @@ export function leaveRoomToLanding(): void {
 // Landing actions
 // ---------------------------------------------------------------------------
 
-function localPartySpec(): { label: string; penguins: { name: string; colorIndex: number }[] } {
-  const penguins = partyForRun().map((member) => ({
+function localPartySpec(explicit?: readonly { name: string; colorIndex: number }[]): {
+  label: string;
+  penguins: { name: string; colorIndex: number }[];
+} {
+  const source = explicit ?? partyForRun();
+  const penguins = source.map((member) => ({
     name: member.name,
     colorIndex: member.colorIndex,
   }));
@@ -317,7 +321,10 @@ async function openPeerRoom(
   const token = ++netToken;
   pendingPeerRun = null;
 
-  const local = localPartySpec();
+  // Opening/joining a room needs at least one local penguin; seat one on the
+  // preferred control (gamepad → touch → WASD). Resume restores the saved party.
+  const seated = kind !== "resume" ? ensureLocalSeat() : null;
+  const local = localPartySpec(seated ? [seated] : undefined);
   const label = resume?.label ?? local.label;
   const penguins = resume?.penguins ?? local.penguins;
   if (resume) {

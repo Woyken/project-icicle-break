@@ -39,8 +39,8 @@ import { hud, paused, result, session, syncResultFromState } from "./session";
 export interface DebugStartOptions {
   /** P1 name override. */
   name?: string;
-  /** Explicit party: list of names, or player objects. */
-  players?: ReadonlyArray<string | { name?: string; colorIndex?: number }>;
+  /** Explicit party: list of names, or player objects (control = wasd/arrows/pad0..3/touch). */
+  players?: ReadonlyArray<string | { name?: string; colorIndex?: number; control?: string }>;
   /** Party size when `players` is omitted (uses the lobby party names, padded with defaults). */
   count?: number;
   /** Deterministic run seed. */
@@ -143,9 +143,11 @@ const SHOWCASE_SETS: readonly Equipment[] = [
   },
 ];
 
-function buildPlayers(opts: DebugStartOptions): PartyMember[] {
+type DebugPlayer = { name: string; colorIndex: number; control?: string };
+
+function buildPlayers(opts: DebugStartOptions): DebugPlayer[] {
   const base = partyForRun();
-  let players: PartyMember[];
+  let players: DebugPlayer[];
   if (Array.isArray(opts.players) && opts.players.length > 0) {
     players = opts.players.slice(0, 6).map((entry, i) => {
       if (typeof entry === "string") {
@@ -154,6 +156,7 @@ function buildPlayers(opts: DebugStartOptions): PartyMember[] {
       return {
         name: finalizeName(entry?.name ?? "", defaultMemberName(i)),
         colorIndex: typeof entry?.colorIndex === "number" ? entry.colorIndex : i,
+        ...(entry?.control ? { control: entry.control } : {}),
       };
     });
   } else {
@@ -168,6 +171,7 @@ function buildPlayers(opts: DebugStartOptions): PartyMember[] {
   }
   if (typeof opts.name === "string") {
     players[0] = {
+      ...players[0],
       name: finalizeName(opts.name, defaultMemberName(0)),
       colorIndex: players[0]?.colorIndex ?? 0,
     };
@@ -220,7 +224,11 @@ function getUi(): DebugUi {
     bossMaxHp: state?.boss ? state.boss.maxHp : null,
     bossState: state?.boss ? state.boss.state : null,
     hud: hud(),
-    party: party.map((member) => ({ name: member.name, colorIndex: member.colorIndex })),
+    party: party.map((member) => ({
+      name: member.name,
+      colorIndex: member.colorIndex,
+      control: member.control,
+    })),
     hasState: state !== null,
     netRole: role,
     simRole: session.netRole,

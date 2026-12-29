@@ -1,7 +1,23 @@
-import { Show } from "solid-js";
+import { For, Show } from "solid-js";
+import { interactKeyLabel, type ControlId } from "../input/mapping";
+import { party } from "../state/appState";
 import { touchMode } from "../state/inputMode";
 import { leaveRoomToLanding, netMode, quitRunToLobby } from "../state/netState";
 import { paused, session } from "../state/session";
+import { ControlGlyph } from "./ControlVisual";
+
+function pauseHintFor(control: ControlId): string {
+  switch (control) {
+    case "wasd":
+      return "WASD moves";
+    case "arrows":
+      return "Arrows move";
+    case "touch":
+      return "Left stick moves P1 · USE interacts";
+    default:
+      return "Gamepad";
+  }
+}
 
 /**
  * Pause / quit system modal. Stepping stops, rendering + music keep going.
@@ -77,29 +93,48 @@ export default function PauseModal() {
             when={touchMode()}
             fallback={
               <ul class="pause-controls">
-                <li>
-                  <kbd>W</kbd>
-                  <kbd>A</kbd>
-                  <kbd>S</kbd>
-                  <kbd>D</kbd> move P1 · <kbd>E</kbd> / <kbd>Space</kbd> interact
+                <For each={party}>
+                  {(member, index) => (
+                    <li class="pause-control-row">
+                      <span class="pause-player">
+                        <b>P{index() + 1}</b> {member.name.trim() || `Penguin ${index() + 1}`}
+                      </span>
+                      <span class="pause-player-control">
+                        <ControlGlyph control={member.control} />
+                        <span>
+                          {pauseHintFor(member.control)}
+                          <Show when={member.control !== "touch"}>
+                            {" · "}
+                            <kbd>{interactKeyLabel(member.control)}</kbd> interact
+                          </Show>
+                        </span>
+                      </span>
+                    </li>
+                  )}
+                </For>
+                <li class="pause-tip">
+                  Walk up to items, chests and frozen teammates, then interact.
                 </li>
-                <li>
-                  P2: Arrow keys move · <kbd>Enter</kbd> interacts · P3+ gamepads
-                </li>
-                <li>Walk up to items, chests and frozen teammates, then interact.</li>
               </ul>
             }
           >
             <ul class="pause-controls" data-testid="pause-controls-touch">
-              <li>
-                Left stick moves P1 · tap <span class="touch-key">USE</span> to interact
-              </li>
-              <li>
-                Walk up to items, chests and frozen teammates, then tap{" "}
-                <span class="touch-key">USE</span>.
-              </li>
-              <li>
-                P2 keyboard: Arrow keys + <kbd>Enter</kbd> · P3+ gamepads
+              <For each={party}>
+                {(member, index) => (
+                  <li class="pause-control-row">
+                    <span class="pause-player">
+                      <b>P{index() + 1}</b> {member.name.trim() || `Penguin ${index() + 1}`}
+                    </span>
+                    <span class="pause-player-control">
+                      <ControlGlyph control={member.control} />
+                      <span>{pauseHintFor(member.control)}</span>
+                    </span>
+                  </li>
+                )}
+              </For>
+              <li class="pause-tip">
+                Walk up to items, chests and frozen teammates, then press{" "}
+                <span class="touch-key">USE</span> (or your seat's interact key).
               </li>
             </ul>
           </Show>
