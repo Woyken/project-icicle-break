@@ -4,6 +4,7 @@ import {
   expectNoHorizontalOverflow,
   isDesktopProject,
   isMobileProject,
+  joinFirstPenguin,
   openApp,
   test,
 } from "./helpers/icicle";
@@ -73,9 +74,9 @@ test.describe("landing screen", () => {
     await nameInput.fill("Aurora");
     await nameInput.press("Enter");
     await expect(page.locator('[data-screen="lobby"]')).toBeVisible();
-    await expect(page.getByTestId("party-empty")).toBeVisible();
+    await expect(page.getByTestId("join-slot")).toBeVisible();
     await expect(page.getByTestId("start-run")).toBeDisabled();
-    await page.locator('[data-testid="join-panel"] .join-slot.is-default').click();
+    await joinFirstPenguin(page);
     await expect(page.getByTestId("party-name-0")).toHaveValue("Aurora");
     await expect(page.getByTestId("start-run")).toBeEnabled();
     await expectNoHorizontalOverflow(page, "lobby after Play");
@@ -97,7 +98,7 @@ test.describe("landing screen", () => {
     // Play uses the persisted name, and the first penguin to join gets it as P1.
     await page.getByTestId("play-button").click();
     await expect(page.locator('[data-screen="lobby"]')).toBeVisible();
-    await page.locator('[data-testid="join-panel"] .join-slot.is-default').click();
+    await joinFirstPenguin(page);
     await expect(page.getByTestId("party-name-0")).toHaveValue("Frosty");
     await expectNoHorizontalOverflow(page, "landing/lobby after reload");
   });
@@ -108,7 +109,7 @@ test.describe("landing screen", () => {
     await nameInput.fill("   ");
     await page.getByTestId("play-button").click();
     await expect(page.locator('[data-screen="lobby"]')).toBeVisible();
-    await page.getByTestId("join-control-wasd").click();
+    await joinFirstPenguin(page);
     await expect(page.getByTestId("party-name-0")).toHaveValue("Pip");
   });
 

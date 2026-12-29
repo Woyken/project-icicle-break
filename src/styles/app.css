@@ -4969,3 +4969,404 @@ kbd.ctl-key-touch {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* =====================================================================
+   Approved lobby: growing penguin rail + one icon-only Join slot
+   ===================================================================== */
+
+kbd.ctl-key-ghost {
+  visibility: hidden;
+}
+
+.party-panel .party-rail {
+  list-style: none;
+  margin: 0;
+  padding: 0.15rem 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 0.55rem;
+}
+
+.party-rail.single {
+  justify-content: center;
+}
+
+/* ---- joined penguin card ---- */
+.party-rail .party-card.party-rail-card {
+  position: relative;
+  flex: 0 0 104px;
+  width: 104px;
+  min-width: 0;
+  min-height: 140px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.22rem;
+  padding: 1.45rem 0.35rem 0.65rem;
+  background: linear-gradient(180deg, rgba(35, 52, 112, 0.92), rgba(12, 18, 46, 0.95));
+  border: 2px solid var(--accent, var(--aurora-teal));
+  border-left-width: 2px;
+  border-radius: 8px;
+  box-shadow:
+    0 4px 0 rgba(6, 10, 28, 0.65),
+    inset 0 0 24px -14px var(--accent, var(--aurora-teal));
+  text-align: center;
+}
+
+.party-rail-card .party-card-top {
+  position: absolute;
+  top: 5px;
+  left: 6px;
+  right: 5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.party-rail-card .party-tag {
+  position: static;
+  display: inline-grid;
+  place-items: center;
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-family: var(--font-display);
+  font-size: 0.52rem;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  color: #04211d;
+  background: var(--accent, var(--aurora-teal));
+  border: 0;
+  box-shadow: 0 2px 0 rgba(6, 10, 28, 0.55);
+}
+
+.party-rail-card .party-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.party-rail-card .party-ready {
+  position: static;
+  width: 17px;
+  height: 17px;
+  font-size: 0.65rem;
+}
+
+.party-rail-card .party-card-remove {
+  display: grid;
+  place-items: center;
+  width: 19px;
+  height: 19px;
+  padding: 0;
+  font-family: var(--font-display);
+  font-size: 0.58rem;
+  font-weight: 900;
+  line-height: 1;
+  color: #ff9be2;
+  background: rgba(60, 20, 52, 0.55);
+  border: 1.5px solid rgba(255, 122, 217, 0.35);
+  border-radius: 4px;
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    background 120ms ease;
+}
+
+.party-rail-card .party-card-remove:hover,
+.party-rail-card .party-card-remove:focus-visible {
+  outline: none;
+  border-color: #ff7ad9;
+  background: rgba(94, 26, 80, 0.75);
+}
+
+.party-rail-card .party-avatar {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  pointer-events: none;
+}
+
+.party-rail-card .party-avatar .party-penguin {
+  width: 46px;
+  height: 46px;
+  object-fit: contain;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 2px 0 rgba(6, 10, 28, 0.6));
+}
+
+.party-rail-card .party-avatar .party-penguin.sprite-fallback {
+  font-size: 1.8rem;
+  line-height: 1;
+}
+
+.party-rail-card .party-name {
+  width: 92%;
+  max-width: 92px;
+  padding: 2px 4px;
+  font-family: var(--font-display);
+  font-size: 0.66rem;
+  font-weight: 800;
+  line-height: 1.3;
+  text-align: center;
+  color: var(--snow-bright);
+  background: transparent;
+  border: 2px solid transparent;
+  border-radius: 4px;
+  box-shadow: none;
+}
+
+.party-rail-card .party-name:hover {
+  border-color: rgba(199, 214, 245, 0.16);
+}
+
+.party-rail-card .party-name:focus {
+  outline: none;
+  background: #0c1538;
+  border-color: var(--aurora-teal);
+  box-shadow: 0 0 14px -4px rgba(75, 224, 192, 0.6);
+}
+
+.party-rail-card .party-name-static {
+  display: block;
+  max-width: 100%;
+  padding: 0 3px;
+  font-family: var(--font-display);
+  font-size: 0.66rem;
+  font-weight: 800;
+  line-height: 1.3;
+  text-align: center;
+  color: var(--snow-bright);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.party-rail-card.remote {
+  background: linear-gradient(180deg, rgba(28, 40, 92, 0.75), rgba(9, 14, 38, 0.88));
+}
+
+/* small unboxed control icon tucked into the bottom-right corner */
+.party-rail-card .control-corner {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  width: 40px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  opacity: 0.9;
+  pointer-events: none;
+}
+
+.party-rail-card .control-corner .ctl-glyph {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%) scale(0.58);
+}
+
+.party-rail-card .control-corner[data-control^="pad"] .ctl-glyph {
+  transform: translate(-50%, -50%) scale(0.62);
+}
+
+.party-rail-card .control-corner[data-control="touch"] .ctl-glyph {
+  transform: translate(-50%, -50%) scale(0.8);
+}
+
+/* ---- single Join slot ---- */
+.party-rail .join-seat {
+  flex: 0 0 184px;
+  width: 184px;
+  min-height: 140px;
+  padding: 0.45rem 0.5rem 0.5rem;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 0.4rem;
+  list-style: none;
+  border: 2px dashed rgba(75, 224, 192, 0.65);
+  border-radius: 8px;
+  background: rgba(13, 24, 56, 0.75);
+  box-shadow:
+    inset 0 0 24px -14px rgba(75, 224, 192, 0.8),
+    0 0 20px -10px rgba(75, 224, 192, 0.8);
+}
+
+.join-seat-title {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-family: var(--font-display);
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--aurora-teal);
+  text-shadow: 0 2px 0 var(--ink);
+}
+
+.join-seat-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(64px, 1fr));
+  gap: 5px;
+}
+
+.join-option {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 48px;
+  padding: 0;
+  overflow: hidden;
+  background: linear-gradient(180deg, rgba(44, 66, 140, 0.92), rgba(17, 28, 68, 0.95));
+  border: 2px solid rgba(199, 214, 245, 0.22);
+  border-radius: 6px;
+  box-shadow: 0 3px 0 rgba(6, 10, 28, 0.6);
+  cursor: pointer;
+  transition:
+    transform 80ms ease,
+    border-color 120ms ease,
+    background 120ms ease;
+}
+
+.join-option:hover,
+.join-option:focus-visible {
+  outline: none;
+  border-color: var(--aurora-teal);
+  background: linear-gradient(180deg, rgba(58, 92, 170, 0.98), rgba(22, 38, 90, 0.98));
+  transform: translateY(-1px);
+}
+
+.join-option:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 rgba(6, 10, 28, 0.6);
+}
+
+.join-option .ctl-glyph {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%) scale(0.88);
+  pointer-events: none;
+}
+
+.join-option[data-control^="pad"] .ctl-glyph {
+  transform: translate(-50%, -50%) scale(0.92);
+}
+
+.join-option .ctl-glyph-pad .ctl-pad-svg {
+  width: 46px;
+  height: 28px;
+}
+
+.join-seat.full {
+  border: 2px solid rgba(142, 166, 220, 0.3);
+  box-shadow: none;
+  align-items: center;
+  text-align: center;
+  gap: 3px;
+  color: var(--text-dim);
+}
+
+.join-seat.full b {
+  font-family: var(--font-display);
+  font-size: 0.68rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.join-seat.full span {
+  font-size: 0.68rem;
+  line-height: 1.35;
+}
+
+/* ---- compact lobby (mobile landscape / short windows) ---- */
+@media (max-width: 900px), (max-height: 560px) {
+  .lobby-grid {
+    grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr);
+  }
+
+  .lobby-side {
+    display: flex;
+  }
+
+  .party-panel .party-rail {
+    gap: 6px;
+  }
+
+  .party-rail .party-card.party-rail-card {
+    flex-basis: 90px;
+    width: 90px;
+    min-height: 124px;
+    padding: 1.25rem 0.3rem 0.5rem;
+  }
+
+  .party-rail-card .party-avatar {
+    width: 38px;
+    height: 38px;
+  }
+
+  .party-rail-card .party-avatar .party-penguin {
+    width: 38px;
+    height: 38px;
+  }
+
+  .party-rail-card .party-name,
+  .party-rail-card .party-name-static {
+    font-size: 0.6rem;
+  }
+
+  .party-rail-card .control-corner {
+    right: 4px;
+    bottom: 4px;
+    width: 36px;
+    height: 25px;
+  }
+
+  .party-rail .join-seat {
+    flex-basis: 164px;
+    width: 164px;
+    min-height: 124px;
+    padding: 0.32rem 0.4rem 0.4rem;
+    gap: 0.3rem;
+  }
+
+  .join-seat-title {
+    font-size: 0.62rem;
+  }
+
+  .join-seat-options {
+    gap: 4px;
+  }
+
+  .join-option {
+    height: 42px;
+  }
+
+  .join-option .ctl-glyph {
+    transform: translate(-50%, -50%) scale(0.76);
+  }
+
+  .join-option[data-control^="pad"] .ctl-glyph {
+    transform: translate(-50%, -50%) scale(0.8);
+  }
+
+  .join-seat.full span {
+    font-size: 0.62rem;
+  }
+}
+
+@media (max-width: 620px) {
+  .lobby-grid,
+  .net-lobby-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

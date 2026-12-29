@@ -1,5 +1,5 @@
 import { For, Show } from "solid-js";
-import { controlLabel, interactKeyLabel, type ControlId } from "../input/mapping";
+import { interactKeyLabel, type ControlId } from "../input/mapping";
 import { party } from "../state/appState";
 import { touchMode } from "../state/inputMode";
 import { leaveRoomToLanding, netMode, quitRunToLobby } from "../state/netState";
@@ -11,11 +11,11 @@ function pauseHintFor(control: ControlId): string {
     case "wasd":
       return "WASD moves";
     case "arrows":
-      return "Arrow keys move";
+      return "Arrows move";
     case "touch":
       return "Left stick moves P1 · USE interacts";
     default:
-      return "Stick / D-pad moves";
+      return "Gamepad";
   }
 }
 
@@ -102,8 +102,11 @@ export default function PauseModal() {
                       <span class="pause-player-control">
                         <ControlGlyph control={member.control} />
                         <span>
-                          {controlLabel(member.control)} · {pauseHintFor(member.control)} ·{" "}
-                          <kbd>{interactKeyLabel(member.control)}</kbd> interact
+                          {pauseHintFor(member.control)}
+                          <Show when={member.control !== "touch"}>
+                            {" · "}
+                            <kbd>{interactKeyLabel(member.control)}</kbd> interact
+                          </Show>
                         </span>
                       </span>
                     </li>

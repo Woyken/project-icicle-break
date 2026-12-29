@@ -1,11 +1,10 @@
 import { Show } from "solid-js";
-import { controlLabel, parsePadControl, type ControlId } from "../input/mapping";
-import { controlHintFor } from "../state/format";
+import type { ControlId } from "../input/mapping";
 
 /**
- * Pixel-styled control glyphs (keyboard clusters, gamepad, touch stick) shared
- * by the lobby join tiles, party cards, controls legend and pause modal.
- * Purely presentational — labels/hints live next to the glyph for a11y.
+ * Pixel-styled control glyphs (keyboard clusters, gamepad, touch stick) used
+ * by the lobby Join slot, joined-penguin card corner icons and the pause modal.
+ * Purely presentational — accessible labels live on the interactive elements.
  */
 
 function WasdGlyph() {
@@ -13,7 +12,9 @@ function WasdGlyph() {
     <span class="ctl-glyph ctl-glyph-keys ctl-glyph-wasd" aria-hidden="true">
       <span class="ctl-cluster">
         <span class="ctl-row">
+          <kbd class="ctl-key ctl-key-ghost">·</kbd>
           <kbd class="ctl-key">W</kbd>
+          <kbd class="ctl-key ctl-key-use">E</kbd>
         </span>
         <span class="ctl-row">
           <kbd class="ctl-key">A</kbd>
@@ -21,8 +22,6 @@ function WasdGlyph() {
           <kbd class="ctl-key">D</kbd>
         </span>
       </span>
-      <span class="ctl-plus">+</span>
-      <kbd class="ctl-key ctl-key-use">E</kbd>
     </span>
   );
 }
@@ -32,7 +31,9 @@ function ArrowsGlyph() {
     <span class="ctl-glyph ctl-glyph-keys ctl-glyph-arrows" aria-hidden="true">
       <span class="ctl-cluster">
         <span class="ctl-row">
+          <kbd class="ctl-key ctl-key-ghost">·</kbd>
           <kbd class="ctl-key ctl-key-arrow">↑</kbd>
+          <kbd class="ctl-key ctl-key-use ctl-key-wide">↵</kbd>
         </span>
         <span class="ctl-row">
           <kbd class="ctl-key ctl-key-arrow">←</kbd>
@@ -40,8 +41,6 @@ function ArrowsGlyph() {
           <kbd class="ctl-key ctl-key-arrow">→</kbd>
         </span>
       </span>
-      <span class="ctl-plus">+</span>
-      <kbd class="ctl-key ctl-key-use ctl-key-wide">↵</kbd>
     </span>
   );
 }
@@ -86,19 +85,21 @@ function GamepadGlyph() {
   );
 }
 
-function TouchGlyph() {
+function TouchGlyph(props: { corner?: boolean }) {
   return (
     <span class="ctl-glyph ctl-glyph-touch" aria-hidden="true">
       <span class="ctl-stick">
         <span class="ctl-stick-knob" />
       </span>
-      <kbd class="ctl-key ctl-key-use ctl-key-touch">USE</kbd>
+      <Show when={!props.corner}>
+        <kbd class="ctl-key ctl-key-use ctl-key-touch">USE</kbd>
+      </Show>
     </span>
   );
 }
 
-/** Icon-only glyph for a control. */
-export function ControlGlyph(props: { control: ControlId }) {
+/** Icon-only glyph for a control. Corner mode shows just the touch stick. */
+export function ControlGlyph(props: { control: ControlId; mode?: "full" | "corner" }) {
   return (
     <Show
       when={props.control === "wasd"}
@@ -107,7 +108,7 @@ export function ControlGlyph(props: { control: ControlId }) {
           when={props.control === "arrows"}
           fallback={
             <Show when={props.control === "touch"} fallback={<GamepadGlyph />}>
-              <TouchGlyph />
+              <TouchGlyph corner={props.mode === "corner"} />
             </Show>
           }
         >
@@ -117,38 +118,5 @@ export function ControlGlyph(props: { control: ControlId }) {
     >
       <WasdGlyph />
     </Show>
-  );
-}
-
-/** Short "how to use it" copy next to the badge (the name is already shown above). */
-function badgeHint(control: ControlId): string {
-  if (parsePadControl(control) !== null) return "Left stick / D-pad · A interacts";
-  if (control === "touch") return "Left stick · USE interacts";
-  return controlHintFor(control);
-}
-
-/** Glyph + control name (+ optional interaction hint) for party cards & legends. */
-export function ControlBadge(props: {
-  control: ControlId;
-  hint?: boolean;
-  testId?: string;
-  class?: string;
-}) {
-  return (
-    <div
-      class={["control-badge", props.class]}
-      data-control={props.control}
-      data-testid={props.testId}
-    >
-      <span class="control-badge-glyph">
-        <ControlGlyph control={props.control} />
-      </span>
-      <span class="control-badge-copy">
-        <span class="control-badge-name">{controlLabel(props.control)}</span>
-        <Show when={props.hint !== false}>
-          <span class="control-badge-hint">{badgeHint(props.control)}</span>
-        </Show>
-      </span>
-    </div>
   );
 }

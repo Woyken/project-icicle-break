@@ -3,12 +3,7 @@
  * No DOM, no Solid, no renderer imports — unit-tested in format.test.ts.
  */
 
-import {
-  controlLabel,
-  defaultControlForIndex,
-  interactKeyLabel,
-  type ControlId,
-} from "../input/mapping";
+import { defaultControlForIndex, interactKeyLabel, type ControlId } from "../input/mapping";
 import { SET_BONUS_NAMES, SET_BONUS_TEXT, SLOT_LABELS, comparePickup } from "../sim/items";
 import type { Equipment, ItemComparison, ItemId, ItemSet } from "../sim/types";
 
@@ -127,10 +122,8 @@ export function controlHintFor(controlOrIndex: ControlId | number, touch = false
       return "Arrow keys to move · Enter to interact";
     case "touch":
       return "Left stick to move · USE to interact";
-    default: {
-      const label = controlLabel(control);
-      return `${label} · left stick / D-pad · A to interact`;
-    }
+    default:
+      return "Gamepad · A to interact";
   }
 }
 

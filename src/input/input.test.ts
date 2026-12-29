@@ -100,8 +100,8 @@ describe("control ids / labels", () => {
   it("labels every control source and its interact key", () => {
     expect(controlLabel("wasd")).toBe("WASD");
     expect(controlLabel("arrows")).toBe("Arrows");
-    expect(controlLabel("pad0")).toBe("Gamepad 1");
-    expect(controlLabel("pad3")).toBe("Gamepad 4");
+    expect(controlLabel("pad0")).toBe("Gamepad");
+    expect(controlLabel("pad3")).toBe("Gamepad");
     expect(controlLabel("touch")).toBe("Touch");
     expect(interactKeyLabel("wasd")).toBe("E");
     expect(interactKeyLabel("arrows")).toBe("Enter");

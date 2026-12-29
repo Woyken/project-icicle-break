@@ -68,10 +68,9 @@ export function defaultControlForIndex(index: number): ControlId {
   return DEFAULT_CONTROLS[Math.max(0, index) % DEFAULT_CONTROLS.length]!;
 }
 
-/** Human label ("WASD", "Arrows", "Gamepad 2", "Touch"). */
+/** Human label ("WASD", "Arrows", "Gamepad", "Touch"). */
 export function controlLabel(control: ControlId): string {
-  const pad = parsePadControl(control);
-  if (pad !== null) return `Gamepad ${pad + 1}`;
+  if (parsePadControl(control) !== null) return "Gamepad";
   if (control === "wasd") return "WASD";
   if (control === "arrows") return "Arrows";
   return "Touch";

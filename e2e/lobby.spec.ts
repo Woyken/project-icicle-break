@@ -17,7 +17,7 @@ import {
 const MAX_PARTY = 6;
 
 test.describe("lobby", () => {
-  test("click-to-join seats: any control can be P1, grouped glyph legend, remove frees controls, cap at 6", async ({
+  test("one Join slot expands into a party rail: icon-only controls, corner indicators, remove frees, cap at 6", async ({
     page,
   }, testInfo) => {
     await openApp(page);
@@ -27,118 +27,131 @@ test.describe("lobby", () => {
 
     const touch = isMobileProject(testInfo);
 
-    // Fresh lobby is empty: click-to-join is the only way in, and Start is disabled.
-    await expect(page.getByTestId("party-empty")).toBeVisible();
+    // Fresh lobby: one centered Join slot, no cards, Start disabled.
+    await expect(page.getByTestId("join-slot")).toBeVisible();
+    await expect(page.getByTestId("party-rail")).toHaveClass(/single/);
     await expect(page.locator(".party-card")).toHaveCount(0);
     await expect(page.locator(".party-panel .chip")).toHaveText(`0 / ${MAX_PARTY} penguins`);
     await expect(page.getByTestId("start-run")).toBeDisabled();
-    await expect(page.locator("#add-penguin-note")).toContainText(
-      "Click any control to join — WASD, Arrows, a gamepad or touch can be P1.",
-    );
+    await expect(page.locator(".controls-panel")).toHaveCount(0);
 
-    // Join tiles: keyboard clusters + four gamepad seats (+ touch on touch-first devices).
-    await expect(page.getByTestId("join-control-wasd")).toBeVisible();
-    await expect(page.getByTestId("join-control-arrows")).toBeVisible();
-    for (let i = 0; i < 4; i++) {
-      await expect(page.getByTestId(`join-control-pad${i}`)).toBeVisible();
-    }
     if (touch) {
+      // Touch-first devices don't advertise keyboard seats until a physical key shows up.
+      await expect(page.getByTestId("join-control-wasd")).toHaveCount(0);
+      await expect(page.getByTestId("join-control-arrows")).toHaveCount(0);
+      await expect(page.getByTestId("join-control-pad")).toBeVisible();
       await expect(page.getByTestId("join-control-touch")).toBeVisible();
+      await expect(page.getByTestId("join-control-touch").locator(".ctl-stick")).toBeVisible();
     } else {
+      await expect(page.getByTestId("join-control-wasd")).toBeVisible();
+      await expect(page.getByTestId("join-control-arrows")).toBeVisible();
+      await expect(page.getByTestId("join-control-pad")).toBeVisible();
       await expect(page.getByTestId("join-control-touch")).toHaveCount(0);
+      // Compact grouped keycaps: W E top row (E highlighted), A S D below.
+      const wasdKeys = page.getByTestId("join-control-wasd").locator("kbd.ctl-key");
+      await expect(wasdKeys).toHaveText(["·", "W", "E", "A", "S", "D"]);
+      await expect(wasdKeys.nth(2)).toHaveClass(/ctl-key-use/);
+      const arrowKeys = page.getByTestId("join-control-arrows").locator("kbd.ctl-key");
+      await expect(arrowKeys).toHaveText(["·", "↑", "↵", "←", "↓", "→"]);
+      await expect(arrowKeys.nth(2)).toHaveClass(/ctl-key-use/);
+      await expect(page.getByTestId("join-control-pad").locator("svg.ctl-pad-svg")).toBeVisible();
     }
-    // The highlighted default control matches the session (touch on mobile, WASD on desktop).
-    const defaultSlot = page.locator('[data-testid="join-panel"] .join-slot.is-default');
-    await expect(defaultSlot).toHaveCount(1);
-    await expect(defaultSlot).toHaveAttribute("data-control", touch ? "touch" : "wasd");
-    // ...but nothing was auto-seated.
-    await expect(page.locator(".party-card")).toHaveCount(0);
+    // Icon-only options: labelled for a11y, no text captions under the icons.
+    await expect(page.getByTestId("join-control-pad")).toHaveAttribute(
+      "aria-label",
+      "Join with Gamepad",
+    );
+    await expect(page.locator(".join-seat .join-name, .join-seat .join-status")).toHaveCount(0);
 
-    // Controls legend renders grouped keycap glyphs (not bare emoji) + gamepad/touch icons.
-    const controls = page.locator(".controls-panel");
-    await expect(controls).toBeVisible();
-    await expect(controls.locator(".control-who")).toHaveText(["WASD", "Arrows", "Pad", "Touch"]);
-    const wasdRow = page.getByTestId("control-row-wasd");
-    await expect(wasdRow.locator(".ctl-glyph-wasd")).toBeVisible();
-    await expect(wasdRow.locator("kbd.ctl-key")).toHaveText(["W", "A", "S", "D", "E"]);
-    const arrowsRow = page.getByTestId("control-row-arrows");
-    await expect(arrowsRow.locator("kbd.ctl-key")).toHaveText(["↑", "←", "↓", "→", "↵"]);
-    await expect(page.getByTestId("control-row-pad").locator("svg.ctl-pad-svg")).toBeVisible();
-    await expect(page.getByTestId("control-row-touch").locator(".ctl-stick")).toBeVisible();
-    await expect(controls).toContainText("Any control can be P1");
-
-    // --- Join P1 with ARROWS (not WASD): main player can be on arrows.
-    await joinControl(page, "arrows");
-    await expect(page.locator(".party-card")).toHaveCount(1);
+    // --- P1: desktop joins with ARROWS (main player on arrows); touch joins via Touch.
+    if (touch) {
+      await joinControl(page, "touch");
+      await expect(page.getByTestId("party-control-0")).toHaveAttribute("data-control", "touch");
+    } else {
+      await joinControl(page, "arrows");
+      await expect(page.getByTestId("party-control-0")).toHaveAttribute("data-control", "arrows");
+    }
+    await expect(page.locator(".party-rail")).not.toHaveClass(/single/);
     await expect(page.locator(".party-panel .chip")).toHaveText(`1 / ${MAX_PARTY} penguins`);
     await expect(page.getByTestId("party-name-0")).toHaveValue("Aurora");
-    await expect(page.getByTestId("party-control-0")).toHaveAttribute("data-control", "arrows");
-    await expect(page.getByTestId("party-control-0")).toContainText("Arrows");
-    await expect(page.getByTestId("party-control-0")).toContainText(
-      "Arrow keys to move · Enter to interact",
-    );
-    await expect(page.getByTestId("join-control-arrows")).toBeDisabled();
-    await expect(page.getByTestId("join-control-arrows")).toContainText("P1 · Aurora");
     await expect(page.getByTestId("start-run")).toBeEnabled();
     await expect(page.locator(".launch-kicker")).toContainText("solo penguin");
+    // The taken control disappears from the Join slot (kept only as a corner icon on the card).
+    if (touch) {
+      await expect(page.getByTestId("join-control-touch")).toHaveCount(0);
+    } else {
+      await expect(page.getByTestId("join-control-arrows")).toHaveCount(0);
+    }
+    await expect(page.locator(".party-card .party-controls")).toHaveCount(0);
+    // Corner indicator is unboxed: no background / border, tiny icon only.
+    const cornerStyle = await page.getByTestId("party-control-0").evaluate((el) => {
+      const s = getComputedStyle(el);
+      return { bg: s.backgroundColor, border: s.borderTopWidth };
+    });
+    expect(cornerStyle).toEqual({ bg: "rgba(0, 0, 0, 0)", border: "0px" });
 
-    // --- P2 joins with WASD: order is independent of control.
+    if (touch) {
+      // A physical key press reveals the keyboard seats (KeyQ joins nothing by itself).
+      await page.keyboard.press("KeyQ");
+      await expect(page.getByTestId("join-control-wasd")).toBeVisible();
+      await expect(page.getByTestId("join-control-arrows")).toBeVisible();
+    }
+
+    // --- P2 joins with WASD.
     await joinControl(page, "wasd");
     await expect(page.locator(".party-card")).toHaveCount(2);
     await expect(page.getByTestId("party-name-1")).toHaveValue("Pebble");
     await expect(page.getByTestId("party-control-1")).toHaveAttribute("data-control", "wasd");
-    await expect(page.getByTestId("party-control-1")).toContainText(
-      "WASD to move · E or Space to interact",
-    );
-    await expect(page.getByTestId("join-control-wasd")).toBeDisabled();
-    await expect(page.getByTestId("join-control-wasd")).toContainText("P2 · Pebble");
-    await expect(controls).not.toContainText("Solo row");
+    await expect(page.getByTestId("join-control-wasd")).toHaveCount(0);
     await expect(page.locator(".launch-kicker")).toContainText("2 penguins");
 
-    // --- P3 joins with Gamepad 1.
-    await joinControl(page, "pad0");
+    // --- P3 joins with a Gamepad; the Gamepad icon stays for the next free pad.
+    await joinControl(page, "pad");
     await expect(page.locator(".party-card")).toHaveCount(3);
     await expect(page.getByTestId("party-control-2")).toHaveAttribute("data-control", "pad0");
-    await expect(page.getByTestId("party-control-2")).toContainText("Gamepad 1");
-    await expect(page.getByTestId("join-control-pad0")).toBeDisabled();
-    await expect(page.getByTestId("join-control-pad0")).toContainText("P3 · Waddle");
+    await expect(page.getByTestId("join-control-pad")).toBeVisible();
+    await expect(page.locator(".party-card").nth(2)).not.toContainText("Gamepad");
 
     if (isDesktopProject(testInfo)) {
       await capture(page, "lobby-3p");
     }
     await expectNoHorizontalOverflow(page, "lobby 3 penguins");
 
-    // --- Remove P1 (arrows): party re-indexes, arrows seat is free again.
+    // --- Remove P1: rail re-indexes and its control returns to the Join slot.
     await page.getByTestId("remove-penguin-0").click();
     await expect(page.locator(".party-card")).toHaveCount(2);
     await expect(page.getByTestId("party-name-0")).toHaveValue("Pebble");
     await expect(page.getByTestId("party-name-1")).toHaveValue("Waddle");
     await expect(page.getByTestId("party-control-0")).toHaveAttribute("data-control", "wasd");
     await expect(page.getByTestId("party-control-1")).toHaveAttribute("data-control", "pad0");
-    await expect(page.getByTestId("join-control-arrows")).toBeEnabled();
-    await expect(page.getByTestId("join-control-arrows")).toContainText("＋ Join");
+    await expect(
+      page.getByTestId(touch ? "join-control-touch" : "join-control-arrows"),
+    ).toBeVisible();
 
-    // Re-join arrows as P3 (new name slot), then fill the remaining pads to the 6 cap.
-    await joinControl(page, "arrows");
+    // --- Re-join the freed control as P3, then fill the remaining pads to the 6 cap.
+    await joinControl(page, touch ? "touch" : "arrows");
     await expect(page.locator(".party-card")).toHaveCount(3);
-    await expect(page.getByTestId("party-control-2")).toHaveAttribute("data-control", "arrows");
-    await joinControl(page, "pad1");
-    await joinControl(page, "pad2");
-    await joinControl(page, "pad3");
+    await expect(page.getByTestId("party-control-2")).toHaveAttribute(
+      "data-control",
+      touch ? "touch" : "arrows",
+    );
+    await joinControl(page, "pad");
+    await joinControl(page, "pad");
+    await joinControl(page, "pad");
     await expect(page.locator(".party-card")).toHaveCount(6);
     await expect(page.locator(".party-panel .chip")).toHaveText(`6 / ${MAX_PARTY} penguins`);
-    await expect(page.locator("#add-penguin-note")).toContainText("Party full");
-    // Every seat is taken (or capacity is full): no enabled join tile remains.
-    await expect(page.locator(".join-slot:not([disabled])")).toHaveCount(0);
+    await expect(page.getByTestId("join-slot")).toHaveCount(0);
+    await expect(page.getByTestId("join-full")).toBeVisible();
+    await expect(page.getByTestId("join-full")).toContainText("Party full");
+    await expect(page.locator(".join-option")).toHaveCount(0);
     await expectNoHorizontalOverflow(page, "lobby 6 penguins");
 
-    // Remove P2 (pad0) → 5 penguins, its seat is enabled again.
+    // Remove P2 (pad0) → 5 penguins, the Join slot returns with the freed pad option.
     await page.getByTestId("remove-penguin-1").click();
     await expect(page.locator(".party-card")).toHaveCount(5);
-    await expect(page.locator(".party-panel .chip")).toHaveText(`5 / ${MAX_PARTY} penguins`);
-    await expect(page.getByTestId("join-control-pad0")).toBeEnabled();
-    // Every card offers a remove button (P1 can leave its seat too).
-    await expect(page.locator(".party-card").first().locator(".btn-remove")).toHaveCount(1);
+    await expect(page.getByTestId("join-slot")).toBeVisible();
+    await expect(page.getByTestId("join-control-pad")).toBeVisible();
+    await expect(page.locator(".party-card").first().locator(".party-card-remove")).toHaveCount(1);
 
     // Start the run → game uses the 5-penguin party with controls in join order.
     await useCompactViewport(page);
@@ -160,33 +173,31 @@ test.describe("lobby", () => {
       "Mochi",
       "Penguin 6",
     ]);
-    expect(ui.party.map((member) => member.control)).toEqual([
-      "wasd",
-      "arrows",
-      "pad1",
-      "pad2",
-      "pad3",
-    ]);
+    expect(ui.party.map((member) => member.control)).toEqual(
+      touch
+        ? ["wasd", "touch", "pad1", "pad2", "pad3"]
+        : ["wasd", "arrows", "pad1", "pad2", "pad3"],
+    );
     await expectNoHorizontalOverflow(page, "game field 5 local penguins");
   });
 
-  test("clicking W/A/S/D/E in the Controls legend or pressing keys joins the matching seat", async ({
+  test("clicking keycaps inside the WASD join icon or pressing keys claims the matching seat", async ({
     page,
-  }) => {
+  }, testInfo) => {
+    test.skip(!isDesktopProject(testInfo), "desktop keyboard flow");
     await openApp(page);
     await page.getByTestId("name-input").fill("Aurora");
     await page.getByTestId("play-button").click();
     await expect(page.locator('[data-screen="lobby"]')).toBeVisible();
 
-    // Clicking any individual keycap of the WASD cluster joins the WASD seat.
-    const wasdRow = page.getByTestId("control-row-wasd");
+    // Clicking any individual keycap inside the WASD join icon joins the WASD seat.
     for (const key of ["W", "A", "S", "D", "E"]) {
-      await wasdRow.locator("kbd.ctl-key", { hasText: new RegExp(`^${key}$`) }).click();
+      const option = page.getByTestId("join-control-wasd");
+      await option.locator("kbd.ctl-key", { hasText: new RegExp(`^${key}$`) }).click();
       await expect(page.locator(".party-card")).toHaveCount(1);
       await expect(page.getByTestId("party-name-0")).toHaveValue("Aurora");
       await expect(page.getByTestId("party-control-0")).toHaveAttribute("data-control", "wasd");
-      await expect(wasdRow.locator("button.control-btn")).toBeDisabled();
-      await expect(wasdRow.locator(".controls-status")).toHaveText("P1 · Aurora");
+      await expect(page.getByTestId("join-control-wasd")).toHaveCount(0);
       await page.getByTestId("remove-penguin-0").click();
       await expect(page.locator(".party-card")).toHaveCount(0);
     }
@@ -202,12 +213,11 @@ test.describe("lobby", () => {
     await page.keyboard.press("KeyD");
     await expect(page.locator(".party-card")).toHaveCount(2);
 
-    // Clicking the Arrows legend row is disabled while taken; removing frees it again.
-    const arrowsRow = page.getByTestId("control-row-arrows");
-    await expect(arrowsRow.locator("button.control-btn")).toBeDisabled();
+    // Removing P2 frees Arrows: the option reappears in the Join slot and can be clicked.
+    await expect(page.getByTestId("join-control-arrows")).toHaveCount(0);
     await page.getByTestId("remove-penguin-1").click();
-    await expect(arrowsRow.locator("button.control-btn")).toBeEnabled();
-    await arrowsRow.locator("button.control-btn").click();
+    await expect(page.getByTestId("join-control-arrows")).toBeVisible();
+    await joinControl(page, "arrows");
     await expect(page.locator(".party-card")).toHaveCount(2);
     await expect(page.getByTestId("party-control-1")).toHaveAttribute("data-control", "arrows");
   });
@@ -217,7 +227,7 @@ test.describe("lobby", () => {
     await playToLobby(page, "Aurora");
 
     await page.getByTestId("party-name-0").fill("Nimbus");
-    await joinControl(page, "arrows");
+    await joinControl(page, "pad");
     await page.getByTestId("party-name-1").fill("Waddles");
     await useCompactViewport(page);
     await page.getByTestId("start-run").click();

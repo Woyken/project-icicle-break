@@ -544,9 +544,10 @@ test.describe("online multiplayer (host + guest over local relay)", () => {
     const guestPage = guest.page;
     const roomCode = (await page.getByTestId("room-code").innerText()).trim();
 
-    // Host adds 4 local penguins via free control seats: host 5 + guest 1 = 6 total (room full).
-    for (const control of ["arrows", "pad0", "pad1", "pad2"]) {
-      await page.getByTestId(`join-control-${control}`).click();
+    // Host adds 4 local penguins via Join slot controls: host 5 + guest 1 = 6 total (room full).
+    await page.getByTestId("join-control-arrows").click();
+    for (let i = 0; i < 3; i++) {
+      await page.getByTestId("join-control-pad").click();
     }
     await expect(page.locator(".party-panel .chip")).toHaveText("6 / 6 penguins");
     await waitForUi(
@@ -556,12 +557,11 @@ test.describe("online multiplayer (host + guest over local relay)", () => {
       SYNC_TIMEOUT,
     );
     await expect(guestPage.locator(".party-panel .chip")).toHaveText("6 / 6 penguins");
-    // Host's last free tile (pad3) and guest's free tile (arrows) are both disabled at the cap.
-    await expect(page.getByTestId("join-control-pad3")).toBeDisabled();
-    await expect(guestPage.getByTestId("join-control-arrows")).toBeDisabled();
-    await expect(page.locator("#add-penguin-note")).toContainText(
-      "Party full — six penguins is the room limit!",
-    );
+    // Both devices swap the Join slot for the Party full state at the room cap.
+    await expect(page.getByTestId("join-full")).toBeVisible();
+    await expect(page.getByTestId("join-full")).toContainText("Party full");
+    await expect(guestPage.getByTestId("join-full")).toBeVisible();
+    await expect(guestPage.getByTestId("join-full")).toContainText("Party full");
 
     // Third device opens the invite link and tries to join.
     const third = await openGuestContext(browser, relay.url, link, "Third");

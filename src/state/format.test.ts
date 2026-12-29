@@ -182,12 +182,12 @@ describe("player prompt labels", () => {
     expect(playerTag(3)).toBe("P4");
     expect(controlHintFor(0)).toContain("WASD");
     expect(controlHintFor(1)).toContain("Arrow keys");
-    // Legacy index fallback: P3+ map to gamepads 1..4 in the new seat order.
-    expect(controlHintFor(2)).toContain("Gamepad 1");
+    // Legacy index fallback: P3+ map to gamepad seats.
+    expect(controlHintFor(2)).toBe("Gamepad · A to interact");
     // Explicit control ids work for any seat.
     expect(controlHintFor("wasd")).toBe("WASD to move · E or Space to interact");
     expect(controlHintFor("arrows")).toBe("Arrow keys to move · Enter to interact");
-    expect(controlHintFor("pad2")).toBe("Gamepad 3 · left stick / D-pad · A to interact");
+    expect(controlHintFor("pad2")).toBe("Gamepad · A to interact");
     expect(controlHintFor("touch")).toBe("Left stick to move · USE to interact");
     expect(promptKeyFor("wasd")).toBe("E");
     expect(promptKeyFor("arrows")).toBe("Enter");
@@ -199,7 +199,7 @@ describe("player prompt labels", () => {
     expect(controlHintFor(0, true)).toBe("Left stick to move · USE to interact");
     expect(controlHintFor(0, true)).not.toContain("WASD");
     expect(controlHintFor(1, true)).toBe("Arrow keys to move · Enter to interact");
-    expect(controlHintFor(2, true)).toContain("Gamepad 1");
+    expect(controlHintFor(2, true)).toContain("Gamepad");
   });
 
   it("capitalizes only the first character of bonus text", () => {
