@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { PenguinState } from "../sim/types";
 import {
-  MIN_MULTI_ZOOM_FACTOR,
-  MIN_MULTI_ZOOM_FLOOR,
-  MULTI_FIT_FRACTION,
   baseZoom,
   desiredCamera,
   interiorTarget,
@@ -98,68 +95,24 @@ describe("desiredCamera", () => {
     expect(cam.y).toBeCloseTo(expected.y, 9);
   });
 
-  it("field: zooms out to keep two local penguins inside 80% of the pane; centroid stays centred", () => {
+  it("field: single-pane camera never zooms out for multiple locals; split view handles separation", () => {
     const s = scene({ penguins: [penguin(1, 0, 0), penguin(2, 40, 0)] });
     const cam = desiredCamera(s, [1, 2], 1280, 720);
     const base = baseZoom(1280, 720);
-    expect(cam.zoom).toBeLessThan(base);
-    expect(cam.zoom).toBeGreaterThanOrEqual(
-      Math.max(MIN_MULTI_ZOOM_FLOOR, base * MIN_MULTI_ZOOM_FACTOR) - 1e-9,
-    );
+    expect(cam.zoom).toBeCloseTo(base, 9);
+    // centroid stays centred between them
     const a = groundToScreen(0, 0);
     const b = groundToScreen(40, 0);
-    const span = Math.abs(b.x - a.x) * cam.zoom;
-    expect(span).toBeLessThanOrEqual(1280 * MULTI_FIT_FRACTION + 1e-6);
-    // centroid stays centred between them
-    const mid = (a.x + b.x) / 2;
-    expect(cam.x).toBeCloseTo(mid, 6);
+    expect(cam.x).toBeCloseTo((a.x + b.x) / 2, 6);
+    expect(cam.y).toBeCloseTo((a.y + b.y) / 2, 6);
   });
 
-  it("field: keeps BOTH local penguins on screen at 42 tiles separation (regression: lost Penguins)", () => {
-    const base = baseZoom(1280, 720);
-    expect(base * MIN_MULTI_ZOOM_FACTOR).toBeGreaterThan(0.3); // floor is no longer 0.55x base
-    for (const [dx, dy] of [
-      [42, 0],
-      [0, 42],
-      [29.7, 29.7],
-      [29.7, -29.7],
-    ] as const) {
-      const s = scene({ penguins: [penguin(1, 0, 0), penguin(2, dx, dy)] });
-      const cam = desiredCamera(s, [1, 2], 1280, 720);
-      for (const [gx, gy] of [
-        [0, 0],
-        [dx, dy],
-      ] as const) {
-        const w = groundToScreen(gx, gy);
-        const scr = worldToScreen(w.x, w.y, cam, 1280, 720);
-        expect(scr.x).toBeGreaterThan(40);
-        expect(scr.x).toBeLessThan(1280 - 40);
-        expect(scr.y).toBeGreaterThan(40);
-        expect(scr.y).toBeLessThan(720 - 40);
-      }
-      // the projected span occupies at most 80% of the pane on both axes
-      const wa = groundToScreen(0, 0);
-      const wb = groundToScreen(dx, dy);
-      const sa = worldToScreen(wa.x, wa.y, cam, 1280, 720);
-      const sb = worldToScreen(wb.x, wb.y, cam, 1280, 720);
-      expect(Math.abs(sb.x - sa.x)).toBeLessThanOrEqual(1280 * MULTI_FIT_FRACTION + 1e-6);
-      expect(Math.abs(sb.y - sa.y)).toBeLessThanOrEqual(720 * MULTI_FIT_FRACTION + 1e-6);
-    }
-  });
-
-  it("field: zoom-out clamps at the lowered floor (0.30x base, min 0.28) for extreme separation", () => {
+  it("field: even extreme separation keeps base zoom (panes, not zoom-out)", () => {
     const s = scene({ penguins: [penguin(1, 0, 0), penguin(2, 400, 0)] });
     const cam = desiredCamera(s, [1, 2], 1280, 720);
-    const base = baseZoom(1280, 720);
-    expect(cam.zoom).toBeCloseTo(Math.max(MIN_MULTI_ZOOM_FLOOR, base * MIN_MULTI_ZOOM_FACTOR), 9);
-    // mobile landscape: base 0.824 → 0.30*base would be 0.247, floored at 0.28
+    expect(cam.zoom).toBeCloseTo(baseZoom(1280, 720), 9);
     const mobile = desiredCamera(s, [1, 2], 844, 390);
-    const mobileBase = baseZoom(844, 390);
-    expect(mobile.zoom).toBeCloseTo(
-      Math.max(MIN_MULTI_ZOOM_FLOOR, mobileBase * MIN_MULTI_ZOOM_FACTOR),
-      9,
-    );
-    expect(mobile.zoom).toBeGreaterThanOrEqual(MIN_MULTI_ZOOM_FLOOR - 1e-9);
+    expect(mobile.zoom).toBeCloseTo(baseZoom(844, 390), 9);
   });
 
   it("interior: uses the static room centre and fits the room", () => {

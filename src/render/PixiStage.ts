@@ -54,6 +54,7 @@ import {
 import {
   desiredCamera,
   screenToWorld,
+  selectLocals,
   smoothCamera,
   teammateIndicator,
   visibleGroundRect,
@@ -61,6 +62,13 @@ import {
   type CameraPose,
   type CameraState,
 } from "./cameraMath";
+import {
+  createSplitViewState,
+  resetSplitViewState,
+  updateSplitView,
+  type PaneRect,
+  type SplitPane,
+} from "./splitViewMath";
 import {
   easeOutCubic,
   exitFocusWorld,
@@ -398,8 +406,19 @@ interface IndicatorSlot {
   g: Graphics;
 }
 
+interface PaneSlot {
+  sprite: Sprite;
+  rt: RenderTexture | null;
+  rw: number;
+  rh: number;
+}
+
 interface SceneObjects {
   world: Container;
+  /** Split-view pane sprites (visible only with 2+ panes; each shows its own camera). */
+  paneLayer: Container;
+  paneSeams: Graphics;
+  paneSlots: PaneSlot[];
   groundLayer: Container;
   groundBase: Sprite;
   /** Multiply-blend night overlay for field/boss snow tiles (hidden inside the igloo). */
@@ -621,6 +640,7 @@ export function createPixiStage(host: HTMLElement): PixiStage {
   let lastPhase: RunPhase | null = null;
   let lastStateTime = Number.NaN;
   let cameraState: CameraState | null = null;
+  const splitView = createSplitViewState();
   let layoutSig = "";
   let corridor: { cx: number; cy: number; nx: number; ny: number } | null = null;
   let shake = 0;
@@ -658,6 +678,16 @@ export function createPixiStage(host: HTMLElement): PixiStage {
 
     const world = new Container();
     stage.addChild(world);
+
+    // Split-view panes sit above the (hidden) world container and below weather / grade /
+    // indicators / transitions, so each pane clips its own camera and overlay effects stay
+    // shared across the device.
+    const paneLayer = new Container();
+    paneLayer.visible = false;
+    stage.addChild(paneLayer);
+    const paneSeams = new Graphics();
+    paneSeams.visible = false;
+    stage.addChild(paneSeams);
 
     const groundLayer = new Container();
     const groundBase = new Sprite(store.white);
@@ -835,6 +865,9 @@ export function createPixiStage(host: HTMLElement): PixiStage {
 
     const sc: SceneObjects = {
       world,
+      paneLayer,
+      paneSeams,
+      paneSlots: [],
       groundLayer,
       groundBase,
       groundNight,
@@ -1503,20 +1536,53 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     return Math.floor(hIdx * snowCount) % snowCount;
   }
 
-  function updateGround(sc: SceneObjects, state: RunState, mode: StageMode, cam: CameraPose): void {
-    // Snow base under the tiles covers cracks and extremely wide zoom levels. Inside the
-    // igloo it becomes a dark night-indigo surround so the cosy room pops.
-    const tl = screenToWorld(-128, -128, cam, paneW, paneH);
-    const br = screenToWorld(paneW + 128, paneH + 128, cam, paneW, paneH);
-    sc.groundBase.position.set(tl.x, tl.y);
-    sc.groundBase.scale.set((br.x - tl.x) / 4, (br.y - tl.y) / 4);
+  function updateGround(
+    sc: SceneObjects,
+    state: RunState,
+    mode: StageMode,
+    panes: readonly SplitPane[],
+  ): void {
+    // Snow base under the tiles covers cracks and every pane's view. Inside the igloo it
+    // becomes a dark night-indigo surround so the cosy room pops.
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const pane of panes) {
+      const r = pane.rect;
+      const cam = pane.cam;
+      const corners = [
+        screenToWorld(0, 0, cam, r.w, r.h),
+        screenToWorld(r.w, 0, cam, r.w, r.h),
+        screenToWorld(r.w, r.h, cam, r.w, r.h),
+        screenToWorld(0, r.h, cam, r.w, r.h),
+      ];
+      for (const c of corners) {
+        if (c.x < minX) minX = c.x;
+        if (c.x > maxX) maxX = c.x;
+        if (c.y < minY) minY = c.y;
+        if (c.y > maxY) maxY = c.y;
+      }
+    }
+    if (!Number.isFinite(minX)) {
+      minX = 0;
+      maxX = 1;
+      minY = 0;
+      maxY = 1;
+    }
+    minX -= 128;
+    minY -= 128;
+    maxX += 128;
+    maxY += 128;
+    sc.groundBase.position.set(minX, minY);
+    sc.groundBase.scale.set(Math.max(1, maxX - minX) / 4, Math.max(1, maxY - minY) / 4);
     const isInterior = mode === "interior";
     sc.groundBase.tint = isInterior ? 0x18234f : FIELD_GROUND_BASE_TINT;
     // Moonlit multiply overlay over the snow tiles only (field / collapse / boss / results).
     sc.groundNight.visible = !isInterior;
     if (!isInterior) {
-      sc.groundNight.position.set(tl.x, tl.y);
-      sc.groundNight.scale.set((br.x - tl.x) / 4, (br.y - tl.y) / 4);
+      sc.groundNight.position.set(minX, minY);
+      sc.groundNight.scale.set(Math.max(1, maxX - minX) / 4, Math.max(1, maxY - minY) / 4);
     }
 
     if (mode === "interior") {
@@ -1541,43 +1607,53 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       sc.tilesMode = "field";
     }
 
-    const rect = visibleGroundRect(cam, paneW, paneH, 1);
-    // Far zoom-out (multi-local split up to ~40+ tiles): pool 2×2 tiles into one sprite at
-    // half the cell count, so the pool always covers the whole pane down to the zoom floor.
-    const coarse = cam.zoom < 0.72;
+    // Pool tiles over each pane's visible ground rect separately (deduplicated), so two
+    // split panes far apart never waste the tile budget on the empty space between them.
+    let minZoom = Infinity;
+    for (const pane of panes) minZoom = Math.min(minZoom, pane.cam.zoom);
+    if (!Number.isFinite(minZoom)) minZoom = 1;
+    const coarse = minZoom < 0.72;
     const step = coarse ? 2 : 1;
     const tileScale = TILE_OVERLAP_SCALE * step;
-    const x0 = Math.floor(Math.floor(rect.minX) / step) * step;
-    const x1 = Math.ceil(rect.maxX);
-    const y0 = Math.floor(Math.floor(rect.minY) / step) * step;
-    const y1 = Math.ceil(rect.maxY);
     const seed = state.layout.seed ^ Math.imul(state.layout.leg, 0x9e3779b1);
     let count = 0;
+    const seenTiles = new Set<string>();
 
-    outer: for (let gy = y0; gy <= y1; gy += step) {
-      for (let gx = x0; gx <= x1; gx += step) {
-        if (count >= MAX_FIELD_TILES) break outer;
-        let sprite = sc.fieldTiles[count];
-        if (!sprite) {
-          sprite = new Sprite(tex("tile_snow_0"));
-          sprite.anchor.set(0.5, 0.5);
-          sc.tileHolder.addChild(sprite);
-          sc.fieldTiles.push(sprite);
+    outer: for (const pane of panes) {
+      const r = pane.rect;
+      const rect = visibleGroundRect(pane.cam, r.w, r.h, 1);
+      const x0 = Math.floor(Math.floor(rect.minX) / step) * step;
+      const x1 = Math.ceil(rect.maxX);
+      const y0 = Math.floor(Math.floor(rect.minY) / step) * step;
+      const y1 = Math.ceil(rect.maxY);
+      for (let gy = y0; gy <= y1; gy += step) {
+        for (let gx = x0; gx <= x1; gx += step) {
+          const tileKey = `${gx},${gy}`;
+          if (seenTiles.has(tileKey)) continue;
+          seenTiles.add(tileKey);
+          if (count >= MAX_FIELD_TILES) break outer;
+          let sprite = sc.fieldTiles[count];
+          if (!sprite) {
+            sprite = new Sprite(tex("tile_snow_0"));
+            sprite.anchor.set(0.5, 0.5);
+            sc.tileHolder.addChild(sprite);
+            sc.fieldTiles.push(sprite);
+          }
+          if (sprite.scale.x !== tileScale) sprite.scale.set(tileScale);
+          const code = pickFieldTileCode(
+            coarse ? Math.floor(gx / step) : gx,
+            coarse ? Math.floor(gy / step) : gy,
+            seed,
+          );
+          const texture = sc.fieldTileTextures[code] ?? tex("tile_snow_0");
+          if (sprite.texture !== texture) sprite.texture = texture;
+          const tint = sc.fieldTileTints[code] ?? 0xffffff;
+          if (sprite.tint !== tint) sprite.tint = tint;
+          const p = groundToScreen(gx + step * 0.5, gy + step * 0.5);
+          sprite.position.set(p.x, p.y);
+          sprite.visible = true;
+          count++;
         }
-        if (sprite.scale.x !== tileScale) sprite.scale.set(tileScale);
-        const code = pickFieldTileCode(
-          coarse ? Math.floor(gx / step) : gx,
-          coarse ? Math.floor(gy / step) : gy,
-          seed,
-        );
-        const texture = sc.fieldTileTextures[code] ?? tex("tile_snow_0");
-        if (sprite.texture !== texture) sprite.texture = texture;
-        const tint = sc.fieldTileTints[code] ?? 0xffffff;
-        if (sprite.tint !== tint) sprite.tint = tint;
-        const p = groundToScreen(gx + step * 0.5, gy + step * 0.5);
-        sprite.position.set(p.x, p.y);
-        sprite.visible = true;
-        count++;
       }
     }
     for (let i = count; i < sc.activeFieldTiles; i++) {
@@ -3428,17 +3504,22 @@ export function createPixiStage(host: HTMLElement): PixiStage {
   // Auroras, weather, indicators
   // -------------------------------------------------------------------------
 
-  function updateAurora(sc: SceneObjects, auroraAlpha: number): void {
+  function updateAurora(
+    sc: SceneObjects,
+    auroraAlpha: number,
+    viewW: number = paneW,
+    viewH: number = paneH,
+  ): void {
     for (const ribbon of sc.auroraRibbons) {
       const cfg = ribbon.cfg;
       const sprite = ribbon.sprite;
       const t = animTime;
       sprite.position.set(
-        Math.sin(t * cfg.speed + cfg.phase) * paneW * 0.07,
-        cfg.y * paneH + Math.sin(t * cfg.speed * 1.6 + cfg.phase) * paneH * cfg.amp,
+        Math.sin(t * cfg.speed + cfg.phase) * viewW * 0.07,
+        cfg.y * viewH + Math.sin(t * cfg.speed * 1.6 + cfg.phase) * viewH * cfg.amp,
       );
       sprite.rotation = cfg.rot + Math.sin(t * cfg.speed * 0.9 + cfg.phase * 1.3) * 0.085;
-      sprite.scale.set(((paneW + 520) / 256) * cfg.stretch, (paneH / 576) * cfg.thick);
+      sprite.scale.set(((viewW + 520) / 256) * cfg.stretch, (viewH / 576) * cfg.thick);
       const breathe = 0.8 + 0.2 * Math.sin(t * cfg.speed * 2.3 + cfg.phase * 2);
       sprite.alpha = clamp(auroraAlpha * cfg.alpha * breathe, 0, 0.6);
     }
@@ -3456,27 +3537,195 @@ export function createPixiStage(host: HTMLElement): PixiStage {
   function drawIndicators(
     sc: SceneObjects,
     state: RunState,
-    cam: CameraPose,
+    panes: readonly SplitPane[],
     localSet: Set<number>,
   ): void {
     let used = 0;
     const pulse = 1 + 0.07 * Math.sin(animTime * TAU * 2);
-    for (const p of state.penguins) {
-      if (!localSet.has(p.id)) continue;
-      const ind = teammateIndicator(p, cam, paneW, paneH);
-      if (!ind.show) continue;
-      const slot = sc.indicatorSlots[used];
-      if (!slot) break;
-      used++;
-      slot.root.visible = true;
-      slot.root.position.set(ind.x, ind.y);
-      slot.root.scale.set((ind.size / 44) * pulse);
-      drawIndicatorIcon(slot.g, ind.kind);
+    const activePanes = panes.filter((p) => !p.closing);
+    const covered = new Set<number>();
+    for (const pane of activePanes) for (const id of pane.ids) covered.add(id);
+    // Downed / frozen locals whose camera was retired are not in any pane's cluster; pin
+    // their edge indicator onto the nearest living teammate's pane instead.
+    const homePane = new Map<number, string>();
+    if (activePanes.length > 0) {
+      for (const p of state.penguins) {
+        if (!localSet.has(p.id) || covered.has(p.id)) continue;
+        const world = groundToScreen(p.x, p.y);
+        let bestKey = activePanes[0].key;
+        let bestDist = Infinity;
+        for (const pane of activePanes) {
+          const dx = world.x - pane.cam.x;
+          const dy = world.y - pane.cam.y;
+          const d = dx * dx + dy * dy;
+          if (d < bestDist) {
+            bestDist = d;
+            bestKey = pane.key;
+          }
+        }
+        homePane.set(p.id, bestKey);
+      }
+    }
+    // Each pane has its own camera and edge clipping for the local penguins it contains.
+    for (const pane of activePanes) {
+      const paneIds = new Set(pane.ids);
+      for (const p of state.penguins) {
+        if (!localSet.has(p.id)) continue;
+        if (!paneIds.has(p.id) && homePane.get(p.id) !== pane.key) continue;
+        const ind = teammateIndicator(p, pane.cam, pane.rect.w, pane.rect.h);
+        if (!ind.show) continue;
+        const slot = sc.indicatorSlots[used];
+        if (!slot) break;
+        used++;
+        slot.root.visible = true;
+        slot.root.position.set(ind.x + pane.rect.x, ind.y + pane.rect.y);
+        slot.root.scale.set((ind.size / 44) * pulse);
+        drawIndicatorIcon(slot.g, ind.kind);
+      }
+      if (used >= sc.indicatorSlots.length) break;
     }
     for (let i = used; i < sc.indicatorSlots.length; i++) {
       const slot = sc.indicatorSlots[i];
       if (slot) slot.root.visible = false;
     }
+  }
+
+  /**
+   * Renders the shared world once per split pane into its own render texture (clipped to the
+   * pane rectangle, own camera) and draws the pane sprites + subtle seam borders. The main
+   * stage render that follows draws the screen-space overlays (weather, grade, indicators).
+   */
+  function renderSplitPanes(
+    application: Application,
+    sc: SceneObjects,
+    panes: readonly SplitPane[],
+    auroraAlpha: number,
+    shx: number,
+    shy: number,
+  ): void {
+    const res = Math.min(2, Math.max(1, application.renderer.resolution || 1));
+    while (sc.paneSlots.length < panes.length) {
+      const sprite = new Sprite(Texture.EMPTY);
+      sprite.visible = false;
+      sc.paneLayer.addChild(sprite);
+      sc.paneSlots.push({ sprite, rt: null, rw: 0, rh: 0 });
+    }
+    for (let i = 0; i < sc.paneSlots.length; i++) {
+      const slot = sc.paneSlots[i];
+      if (slot) slot.sprite.visible = i < panes.length;
+    }
+    sc.paneLayer.visible = true;
+    sc.paneSeams.visible = true;
+    sc.world.visible = true;
+    for (let i = 0; i < panes.length; i++) {
+      const pane = panes[i];
+      const slot = sc.paneSlots[i];
+      if (!pane || !slot) continue;
+      const rw = Math.max(1, Math.round(pane.rect.w * res));
+      const rh = Math.max(1, Math.round(pane.rect.h * res));
+      if (!slot.rt || slot.rw !== rw || slot.rh !== rh) {
+        if (slot.rt) {
+          slot.sprite.texture = Texture.EMPTY;
+          slot.rt.destroy(true);
+        }
+        slot.rt = RenderTexture.create({
+          width: rw,
+          height: rh,
+          resolution: 1,
+          antialias: false,
+        });
+        slot.rw = rw;
+        slot.rh = rh;
+        slot.sprite.texture = slot.rt;
+      }
+      slot.sprite.visible = true;
+      slot.sprite.position.set(pane.rect.x, pane.rect.y);
+      slot.sprite.width = pane.rect.w;
+      slot.sprite.height = pane.rect.h;
+      const scaleX = rw / Math.max(1e-6, pane.rect.w);
+      const scaleY = rh / Math.max(1e-6, pane.rect.h);
+      const zoom = pane.cam.zoom;
+      sc.world.scale.set(zoom * scaleX, zoom * scaleY);
+      sc.world.position.set(
+        (pane.rect.w / 2) * scaleX - pane.cam.x * zoom * scaleX + shx * scaleX,
+        (pane.rect.h / 2) * scaleY - pane.cam.y * zoom * scaleY + shy * scaleY,
+      );
+      sc.auroraLayer.position.set(pane.cam.x, pane.cam.y);
+      sc.auroraLayer.scale.set(1 / zoom);
+      updateAurora(sc, auroraAlpha, pane.rect.w, pane.rect.h);
+      application.renderer.render({
+        container: sc.world,
+        target: slot.rt,
+        clear: true,
+        clearColor: 0x0d1330,
+      });
+    }
+    // Draw only the shared boundary between adjacent panes. During the 0.35 s split/merge
+    // tween the animated rectangles overlap, so adjacency appears cleanly once they meet;
+    // while a merge backdrop is being wiped, follow the active pane's leading edge instead.
+    sc.paneSeams.clear();
+    const seamV = (x: number, y0: number, y1: number): void => {
+      if (y1 - y0 <= 1) return;
+      sc.paneSeams.moveTo(x, y0).lineTo(x, y1).stroke({ width: 3, color: INK, alpha: 0.85 });
+      sc.paneSeams.moveTo(x, y0).lineTo(x, y1).stroke({ width: 1, color: 0xbfe4ff, alpha: 0.4 });
+    };
+    const seamH = (x0: number, x1: number, y: number): void => {
+      if (x1 - x0 <= 1) return;
+      sc.paneSeams.moveTo(x0, y).lineTo(x1, y).stroke({ width: 3, color: INK, alpha: 0.85 });
+      sc.paneSeams.moveTo(x0, y).lineTo(x1, y).stroke({ width: 1, color: 0xbfe4ff, alpha: 0.4 });
+    };
+    const touchTol = 1.5;
+    for (let i = 0; i < panes.length; i++) {
+      const a = panes[i];
+      if (!a) continue;
+      for (let j = i + 1; j < panes.length; j++) {
+        const b = panes[j];
+        if (!b) continue;
+        const ra = a.rect;
+        const rb = b.rect;
+        const y0 = Math.max(ra.y, rb.y);
+        const y1 = Math.min(ra.y + ra.h, rb.y + rb.h);
+        if (y1 - y0 > 1) {
+          // Vertical seam: right edge of one meets left edge of the other.
+          let sx: number | null = null;
+          if (Math.abs(ra.x + ra.w - rb.x) <= touchTol) sx = (ra.x + ra.w + rb.x) / 2;
+          else if (Math.abs(rb.x + rb.w - ra.x) <= touchTol) sx = (rb.x + rb.w + ra.x) / 2;
+          if (sx !== null) seamV(sx, y0, y1);
+        }
+        const x0 = Math.max(ra.x, rb.x);
+        const x1 = Math.min(ra.x + ra.w, rb.x + rb.w);
+        if (x1 - x0 > 1) {
+          // Horizontal seam: bottom edge of one meets top edge of the other.
+          let sy: number | null = null;
+          if (Math.abs(ra.y + ra.h - rb.y) <= touchTol) sy = (ra.y + ra.h + rb.y) / 2;
+          else if (Math.abs(rb.y + rb.h - ra.y) <= touchTol) sy = (rb.y + rb.h + ra.y) / 2;
+          if (sy !== null) seamH(x0, x1, sy);
+        }
+      }
+    }
+    for (const active of panes) {
+      if (active.closing) continue;
+      const ra = active.rect;
+      for (const back of panes) {
+        if (!back.closing) continue;
+        const rb = back.rect;
+        const y0 = Math.max(ra.y, rb.y);
+        const y1 = Math.min(ra.y + ra.h, rb.y + rb.h);
+        if (y1 - y0 > 1) {
+          for (const x of [ra.x, ra.x + ra.w]) {
+            if (x > rb.x + 0.5 && x < rb.x + rb.w - 0.5) seamV(x, y0, y1);
+          }
+        }
+        const x0 = Math.max(ra.x, rb.x);
+        const x1 = Math.min(ra.x + ra.w, rb.x + rb.w);
+        if (x1 - x0 > 1) {
+          for (const y of [ra.y, ra.y + ra.h]) {
+            if (y > rb.y + 0.5 && y < rb.y + rb.h - 0.5) seamH(x0, x1, y);
+          }
+        }
+      }
+    }
+    sc.world.visible = false;
   }
 
   // -------------------------------------------------------------------------
@@ -5032,6 +5281,7 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       seenEvents.clear();
       lastPhase = null;
       cameraState = null;
+      resetSplitViewState(splitView);
       sc.rings.clear();
       sc.particles.clear();
       approachBias = 0;
@@ -5095,33 +5345,77 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     // (entry-zoom → room fit) while the exit transition overlays a snapshot on the exterior.
     if (lastPhase !== state.phase) {
       cameraState = null;
+      resetSplitViewState(splitView);
       lastPhase = state.phase;
     }
-    const desired = desiredCamera(state, frame.localIds, paneW, paneH);
-    let sceneZoomFactor = 1;
-    if (transition) {
-      transition.elapsed += dt;
-      if (transition.kind === "enter") {
-        // Sets cameraState each frame; on completion cameraState is already the room fit pose.
-        showEnterOverlay(sc, transition);
-      } else if (transition.kind === "exit") {
-        sceneZoomFactor = updateExitOverlay(sc, transition);
-        cameraState = smoothCamera(cameraState, desired, dt);
+    const locals = selectLocals(state.penguins, frame.localIds);
+    const localPaneIds = locals.map((p) => p.id);
+    const fullRect: PaneRect = { x: 0, y: 0, w: paneW, h: paneH };
+    // Dynamic split view (spec §4) applies on the open field (and results overlay); interior,
+    // collapse, boss and the cinematic transitions stay single-pane.
+    const splitEligible = !transition && (mode === "field" || mode === "results");
+    let panes: SplitPane[];
+    let cam: CameraPose;
+    if (splitEligible) {
+      // Only normal / carrying penguins own a camera. Downed and frozen-solid locals keep
+      // theirs for a short grace period, then merge into the remaining alive panes.
+      const splitLocals = locals.map((p) => ({
+        id: p.id,
+        x: p.x,
+        y: p.y,
+        active: p.state === "normal" || p.state === "carrying",
+      }));
+      panes = updateSplitView(splitView, splitLocals, paneW, paneH, dt);
+      if (panes.length === 0) {
+        const fallback = desiredCamera(state, frame.localIds, paneW, paneH);
+        panes = [
+          {
+            key: localPaneIds.join(","),
+            ids: localPaneIds,
+            rect: fullRect,
+            cam: { ...fallback, initialized: true },
+          },
+        ];
+      }
+      cameraState = { ...panes[0].cam, initialized: true };
+      cam = panes[0].cam;
+    } else {
+      resetSplitViewState(splitView);
+      const desired = desiredCamera(state, frame.localIds, paneW, paneH);
+      let sceneZoomFactor = 1;
+      if (transition) {
+        transition.elapsed += dt;
+        if (transition.kind === "enter") {
+          // Sets cameraState each frame; on completion cameraState is already the room fit pose.
+          showEnterOverlay(sc, transition);
+        } else if (transition.kind === "exit") {
+          sceneZoomFactor = updateExitOverlay(sc, transition);
+          cameraState = smoothCamera(cameraState, desired, dt);
+        } else {
+          // collapse → field / boss: new scene camera settles from a slight push-in.
+          sceneZoomFactor = updateAdvanceOverlay(sc, transition);
+          cameraState = smoothCamera(cameraState, desired, dt);
+        }
       } else {
-        // collapse → field / boss: new scene camera settles from a slight push-in.
-        sceneZoomFactor = updateAdvanceOverlay(sc, transition);
         cameraState = smoothCamera(cameraState, desired, dt);
       }
-    } else {
-      cameraState = smoothCamera(cameraState, desired, dt);
+      const baseCam: CameraPose = cameraState ?? desired;
+      // Under the exit / advance crossfade the newly revealed scene's camera eases from a
+      // slight push-in back to its exact normal pose (factor 1 at completion → no snap).
+      cam =
+        sceneZoomFactor !== 1
+          ? { x: baseCam.x, y: baseCam.y, zoom: baseCam.zoom * sceneZoomFactor }
+          : baseCam;
+      panes = [
+        {
+          key: localPaneIds.join(","),
+          ids: localPaneIds,
+          rect: fullRect,
+          cam: { ...cam, initialized: true },
+        },
+      ];
     }
-    const baseCam: CameraPose = cameraState ?? desired;
-    // Under the exit / advance crossfade the newly revealed scene's camera eases from a
-    // slight push-in back to its exact normal pose (factor 1 at completion → no snap).
-    const cam: CameraPose =
-      sceneZoomFactor !== 1
-        ? { x: baseCam.x, y: baseCam.y, zoom: baseCam.zoom * sceneZoomFactor }
-        : baseCam;
+    const multiPane = panes.length > 1;
 
     // Weather inputs. On field legs the wind blows from the igloo toward the local players
     // (walking into the wind leads to the next igloo). Walking toward the igloo calms the
@@ -5151,25 +5445,34 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       collapseAmbient(sc, state, dt, progress);
     }
 
-    // World transform + gentle screen shake.
+    // World transform + gentle screen shake (single-pane path; split panes set their own
+    // transform per pane render below).
     const shakePower = shake * shake;
     const shx = Math.sin(animTime * 50) * 4 * shakePower;
     const shy = Math.cos(animTime * 37.5) * 2.5 * shakePower;
-    sc.world.scale.set(cam.zoom);
-    sc.world.position.set(paneW / 2 - cam.x * cam.zoom + shx, paneH / 2 - cam.y * cam.zoom + shy);
+    if (!multiPane) {
+      sc.world.visible = true;
+      sc.world.scale.set(cam.zoom);
+      sc.world.position.set(paneW / 2 - cam.x * cam.zoom + shx, paneH / 2 - cam.y * cam.zoom + shy);
+      sc.paneLayer.visible = false;
+      sc.paneSeams.visible = false;
+      // Aurora screen-space ribbons inside the world, over the ground below props.
+      sc.auroraLayer.position.set(cam.x, cam.y);
+      sc.auroraLayer.scale.set(1 / cam.zoom);
+      updateAurora(sc, wparams.auroraAlpha);
+    }
 
-    // Aurora screen-space ribbons inside the world, over the ground below props.
-    sc.auroraLayer.position.set(cam.x, cam.y);
-    sc.auroraLayer.scale.set(1 / cam.zoom);
-    updateAurora(sc, wparams.auroraAlpha);
-
-    updateGround(sc, state, mode, cam);
+    updateGround(sc, state, mode, panes);
     animateStatic(sc, state, mode, dt);
 
     updateChests(sc, state, dt);
     updateGroundItems(sc, state, localSet, dt);
     updateMotes(sc, state, dt);
-    updatePenguins(sc, state, cam, dt, localSet, mode, wparams);
+    // Keep name labels readable in the smallest pane when split zooms differ.
+    let labelZoom = cam.zoom;
+    for (const pane of panes) labelZoom = Math.min(labelZoom, pane.cam.zoom);
+    const labelCam: CameraPose = { x: cam.x, y: cam.y, zoom: labelZoom };
+    updatePenguins(sc, state, labelCam, dt, localSet, mode, wparams);
     updateEnemies(sc, state, dt);
     updateBoss(sc, state, dt);
     updateProjectiles(sc, state, dt);
@@ -5190,7 +5493,11 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       sc.warmGlow.alpha = Math.max(0, approachBias) * 0.075 * pulse;
     }
 
-    drawIndicators(sc, state, cam, localSet);
+    drawIndicators(sc, state, panes, localSet);
+
+    if (multiPane) {
+      renderSplitPanes(application, sc, panes, wparams.auroraAlpha, shx, shy);
+    }
   }
 
   // -------------------------------------------------------------------------
