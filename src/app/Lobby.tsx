@@ -20,6 +20,7 @@ import {
   KEYBOARD_CONTROLS,
   padControl,
   parsePadControl,
+  resolveKey,
   type ControlId,
 } from "../input/mapping";
 import { playUiSfx } from "../state/audioBridge";
@@ -135,54 +136,115 @@ function PartyCard(props: PartyCardProps) {
   );
 }
 
-function ControlsPanel() {
+interface JoinUi {
+  canAdd: boolean;
+  connectedPads: ReadonlySet<number>;
+  onJoin: (control: ControlId) => void;
+}
+
+function ControlRow(props: {
+  testId: string;
+  who: string;
+  glyph: ControlId;
+  copy: string;
+  target: () => ControlId | null;
+  unavailableNote?: string;
+  ui: JoinUi;
+}) {
+  const control = () => props.target();
+  const owner = () => {
+    const current = control();
+    return current ? controlOwner(current) : null;
+  };
+  const disabled = () => !props.ui.canAdd || !control() || owner() !== null;
+  const status = () => {
+    const held = owner();
+    if (held) return `P${held.index + 1} · ${held.name}`;
+    if (!props.ui.canAdd) return "Party full";
+    if (!control()) return props.unavailableNote ?? "Taken";
+    return "＋ Join";
+  };
+  const label = () => {
+    const current = control();
+    return current ? controlLabel(current) : props.who;
+  };
+  return (
+    <li data-testid={props.testId}>
+      <button
+        type="button"
+        class={["control-btn", { taken: owner() !== null }]}
+        data-control={control() ?? props.glyph}
+        disabled={disabled()}
+        aria-label={
+          owner()
+            ? `${label()} — taken by P${owner()!.index + 1} ${owner()!.name}`
+            : `Join with ${label()}`
+        }
+        onClick={() => {
+          const current = control();
+          if (current) props.ui.onJoin(current);
+        }}
+      >
+        <span class="control-who">{props.who}</span>
+        <span class="controls-glyph">
+          <ControlGlyph control={props.glyph} />
+        </span>
+        <span class="controls-copy">{props.copy}</span>
+        <span class="controls-status">{status()}</span>
+      </button>
+    </li>
+  );
+}
+
+function ControlsPanel(props: { ui: JoinUi }) {
+  const nextFreePad = () => gamepadControls().find((control) => !isControlTaken(control)) ?? null;
   return (
     <section class="pixel-panel controls-panel" aria-labelledby="controls-title">
       <header class="controls-head">
         <h2 id="controls-title" class="panel-title">
           Controls
         </h2>
-        <span class="controls-tag">click a control to join in</span>
+        <span class="controls-tag">click any control to join in</span>
       </header>
       <ul class="controls-list">
-        <li data-testid="control-row-wasd">
-          <span class="control-who">WASD</span>
-          <span class="controls-glyph">
-            <ControlGlyph control="wasd" />
-          </span>
-          <span class="controls-copy">
-            Move · <kbd>E</kbd> / <kbd>Space</kbd> interact
-          </span>
-        </li>
-        <li data-testid="control-row-arrows">
-          <span class="control-who">Arrows</span>
-          <span class="controls-glyph">
-            <ControlGlyph control="arrows" />
-          </span>
-          <span class="controls-copy">
-            Move · <kbd>Enter</kbd> interacts
-          </span>
-        </li>
-        <li data-testid="control-row-pad">
-          <span class="control-who">Pad</span>
-          <span class="controls-glyph">
-            <ControlGlyph control="pad0" />
-          </span>
-          <span class="controls-copy">
-            Gamepads 1–4 · stick / D-pad move · <kbd>A</kbd> interacts
-          </span>
-        </li>
-        <li data-testid="control-row-touch">
-          <span class="control-who">Touch</span>
-          <span class="controls-glyph">
-            <ControlGlyph control="touch" />
-          </span>
-          <span class="controls-copy">Left stick + USE button (play in landscape)</span>
-        </li>
+        <ControlRow
+          testId="control-row-wasd"
+          who="WASD"
+          glyph="wasd"
+          copy="Move · E / Space interact"
+          target={() => "wasd"}
+          ui={props.ui}
+        />
+        <ControlRow
+          testId="control-row-arrows"
+          who="Arrows"
+          glyph="arrows"
+          copy="Move · Enter interacts"
+          target={() => "arrows"}
+          ui={props.ui}
+        />
+        <ControlRow
+          testId="control-row-pad"
+          who="Pad"
+          glyph="pad0"
+          copy="Gamepads 1–4 · stick / D-pad · A interacts"
+          target={nextFreePad}
+          unavailableNote="All pads taken"
+          ui={props.ui}
+        />
+        <ControlRow
+          testId="control-row-touch"
+          who="Touch"
+          glyph="touch"
+          copy="Left stick + USE (landscape)"
+          target={() => (touchMode() ? "touch" : null)}
+          unavailableNote="Touch devices"
+          ui={props.ui}
+        />
       </ul>
       <p class="controls-note">
-        Any control can be P1 — join order only decides your tag. Solo penguins also accept both
-        keyboard clusters and touch as a fallback.
+        Any control can be P1 — join order only decides your tag. Click a row or press its keys
+        (W/A/S/D/E or arrows) to join. Solo penguins also accept both keyboard clusters and touch.
       </p>
     </section>
   );
@@ -219,12 +281,6 @@ function LaunchSteps() {
 // ---------------------------------------------------------------------------
 // Click-to-join control seats
 // ---------------------------------------------------------------------------
-
-interface JoinUi {
-  canAdd: boolean;
-  connectedPads: ReadonlySet<number>;
-  onJoin: (control: ControlId) => void;
-}
 
 function JoinPanel(props: { ui: JoinUi; note: string }) {
   const slots = createMemo<ControlId[]>(() => {
@@ -380,7 +436,7 @@ function LocalLobbyBody(props: {
           </p>
         </section>
 
-        <ControlsPanel />
+        <ControlsPanel ui={props.joinUi} />
       </div>
     </div>
   );
@@ -592,7 +648,7 @@ function NetLobbyBody(props: {
           </Show>
         </section>
 
-        <ControlsPanel />
+        <ControlsPanel ui={props.joinUi} />
       </div>
     </div>
   );
@@ -726,6 +782,32 @@ export default function Lobby() {
       }
     }, 120);
     return () => window.clearInterval(timer);
+  });
+
+  // Keyboard join: pressing W/A/S/D/E claims WASD; arrows / Enter claim Arrows.
+  onSettled(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target;
+      if (target instanceof HTMLElement) {
+        const tag = target.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable) {
+          return;
+        }
+        const isActivation =
+          event.code === "Space" || event.code === "Enter" || event.code === "NumpadEnter";
+        // Let a focused button/link keep its native Space/Enter activation.
+        if (isActivation && target.closest("button, a, [role=button]")) return;
+      }
+      const binding = resolveKey(event.code, "solo");
+      if (!binding) return;
+      const control: ControlId = binding.scheme;
+      if (isControlTaken(control) || !capacity().canAddLocal) return;
+      event.preventDefault();
+      joinSeat(control);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
   });
 
   const joinUi = (): JoinUi => ({

@@ -170,6 +170,48 @@ test.describe("lobby", () => {
     await expectNoHorizontalOverflow(page, "game field 5 local penguins");
   });
 
+  test("clicking W/A/S/D/E in the Controls legend or pressing keys joins the matching seat", async ({
+    page,
+  }) => {
+    await openApp(page);
+    await page.getByTestId("name-input").fill("Aurora");
+    await page.getByTestId("play-button").click();
+    await expect(page.locator('[data-screen="lobby"]')).toBeVisible();
+
+    // Clicking any individual keycap of the WASD cluster joins the WASD seat.
+    const wasdRow = page.getByTestId("control-row-wasd");
+    for (const key of ["W", "A", "S", "D", "E"]) {
+      await wasdRow.locator("kbd.ctl-key", { hasText: new RegExp(`^${key}$`) }).click();
+      await expect(page.locator(".party-card")).toHaveCount(1);
+      await expect(page.getByTestId("party-name-0")).toHaveValue("Aurora");
+      await expect(page.getByTestId("party-control-0")).toHaveAttribute("data-control", "wasd");
+      await expect(wasdRow.locator("button.control-btn")).toBeDisabled();
+      await expect(wasdRow.locator(".controls-status")).toHaveText("P1 · Aurora");
+      await page.getByTestId("remove-penguin-0").click();
+      await expect(page.locator(".party-card")).toHaveCount(0);
+    }
+
+    // Pressing a gameplay key with no input focused also claims its cluster.
+    await page.keyboard.press("KeyW");
+    await expect(page.locator(".party-card")).toHaveCount(1);
+    await expect(page.getByTestId("party-control-0")).toHaveAttribute("data-control", "wasd");
+    await page.keyboard.press("ArrowRight");
+    await expect(page.locator(".party-card")).toHaveCount(2);
+    await expect(page.getByTestId("party-control-1")).toHaveAttribute("data-control", "arrows");
+    // A taken cluster's key does nothing.
+    await page.keyboard.press("KeyD");
+    await expect(page.locator(".party-card")).toHaveCount(2);
+
+    // Clicking the Arrows legend row is disabled while taken; removing frees it again.
+    const arrowsRow = page.getByTestId("control-row-arrows");
+    await expect(arrowsRow.locator("button.control-btn")).toBeDisabled();
+    await page.getByTestId("remove-penguin-1").click();
+    await expect(arrowsRow.locator("button.control-btn")).toBeEnabled();
+    await arrowsRow.locator("button.control-btn").click();
+    await expect(page.locator(".party-card")).toHaveCount(2);
+    await expect(page.getByTestId("party-control-1")).toHaveAttribute("data-control", "arrows");
+  });
+
   test("rename in lobby updates P1 and Back returns to landing with the name", async ({ page }) => {
     await openApp(page);
     await playToLobby(page, "Aurora");
