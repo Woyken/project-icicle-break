@@ -135,7 +135,9 @@ One unified session class for every peer (`createPeerNet(opts): Promise<PeerNet>
 
 - `netMode: "local" | "peer"`; `netLobby` has `role: "peer"`, room link/QR, devices, `leaderId`,
   `leaderEpoch`. Debug `ui.netRole` = `local|peer`; `ui.simRole` = `local|leader|follower`.
-- Landing: **Create room** / **Join** unchanged; boot auto-resumes an active room.
+- Landing: **Create room** / **Join** unchanged; boot auto-resumes an active room. Creating or
+  joining a room from the UI mirrors `?room=<id>` into the address bar via `history.replaceState`,
+  and leaving the room clears that query param again.
 - Lobby: every peer sees the same share panel (link/QR/code) and one flat **Players** list of
   separate penguins/players (no device/party grouping), editable local players and read-only
   remote players, per-player ✓ Ready checkmarks, **Start run/Ready** toggle for any peer, ready

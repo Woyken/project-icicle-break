@@ -907,6 +907,43 @@ test.describe("online multiplayer (host + guest over local relay)", () => {
     await guest.context.close();
   });
 
+  test("creating or joining from the UI mirrors the room code into the URL query", async ({
+    page,
+    browser,
+  }) => {
+    const link = await hostCreatesRoom(page, "Aurora");
+    const roomCode = (await page.getByTestId("room-code").innerText()).trim();
+    expect(new URL(page.url()).searchParams.get("room")).toBe(roomCode);
+    expect(link).toContain(`?room=${encodeURIComponent(roomCode)}`);
+
+    // Guest joins by typing the code on a clean landing URL (no ?room= param).
+    const baseUrl = new URL(page.url());
+    baseUrl.search = "";
+    baseUrl.hash = "";
+    const guest = await openGuestContext(browser, relay.url, baseUrl.href, "Nova");
+    const guestPage = guest.page;
+    expect(new URL(guestPage.url()).searchParams.get("room")).toBeNull();
+    await guestPage.getByTestId("join-code").fill(roomCode);
+    await guestPage.getByTestId("join-button").click();
+    await expect(guestPage.locator('[data-screen="lobby"]')).toBeVisible({
+      timeout: PEERS_TIMEOUT,
+    });
+    await waitForUi(
+      guestPage,
+      "ui.netRole === 'peer' && ui.peerCount === 2 && ui.lobbyDevices.length === 2",
+      null,
+      PEERS_TIMEOUT,
+    );
+    expect(new URL(guestPage.url()).searchParams.get("room")).toBe(roomCode);
+    expect(guestPage.url()).toContain(`?room=${encodeURIComponent(roomCode)}`);
+
+    // Leaving the room clears the query param again.
+    await guestPage.getByTestId("back-to-landing").click();
+    await expect(guestPage.locator('[data-screen="landing"]')).toBeVisible();
+    expect(new URL(guestPage.url()).searchParams.get("room")).toBeNull();
+    await guest.context.close();
+  });
+
   test("solo room: page reload rejoins the lobby and restores an active run from saved state", async ({
     page,
   }) => {

@@ -125,6 +125,19 @@ function clearPartySyncTimer(): void {
   }
 }
 
+/** Mirror the active room into `?room=<id>` so reload/share keeps the same room. */
+function syncRoomToUrl(roomId: string | null): void {
+  try {
+    if (typeof window === "undefined" || !window.history?.replaceState) return;
+    const url = new URL(window.location.href);
+    if (roomId) url.searchParams.set("room", roomId);
+    else url.searchParams.delete("room");
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  } catch {
+    // history/URL unavailable — keep going without touching the address bar
+  }
+}
+
 function qrLinkFor(roomId: string): string {
   try {
     return buildJoinUrl(roomId);
@@ -253,6 +266,7 @@ export function resetNetState(): void {
   pendingPeerRun = null;
   clearPartySyncTimer();
   teardownPeerNet();
+  syncRoomToUrl(null);
   qrToken += 1;
   qrLink = null;
   setQrDataUrl(null);
@@ -368,6 +382,7 @@ async function openPeerRoom(
     }
     peerNet = net;
     setNetMode("peer");
+    syncRoomToUrl(net.roomId);
     setNetBusy("idle");
     applyPeerLobby(net.getLobby());
     audioBridge.playUiSfx("ui_confirm");
