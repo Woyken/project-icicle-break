@@ -277,7 +277,7 @@ describe("system modals + connection banner", () => {
       expect(modal.message.length).toBeGreaterThan(10);
       expect(modal.leavesToLanding).toBe(true);
     }
-    expect(rejectModal("timeout").message).toContain("didn't answer in time");
+    expect(rejectModal("timeout").message).toContain("Couldn't reach anyone in that room");
     expect(rejectModal("error").message).toBe("Could not join room. Check the code and try again.");
     expect(rejectModal("error", "signalling unreachable").message).toBe(
       "Could not join room — signalling unreachable",

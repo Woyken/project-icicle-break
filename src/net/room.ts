@@ -8,6 +8,23 @@ import { joinRoom, type Room, type SelfInfo } from "trystero";
 export const APP_ID = "woyken/project-icicle-break";
 export const MAX_ROOM_USERS = 6;
 
+/**
+ * Curated signalling relays used when no E2E/local override is present.
+ * Trystero's default pool deterministically picked several dead or heavily
+ * rate-limited relays for this app id, which made joins slow or time out.
+ * These relays are checked healthy and are kept in addition to the env hook.
+ */
+export const DEFAULT_RELAY_URLS: readonly string[] = [
+  "wss://relay.primal.net",
+  "wss://nos.lol",
+  "wss://relay.nostr.net",
+  "wss://relay.snort.social",
+  "wss://offchain.pub",
+  "wss://relay.nostr.com",
+  "wss://bucket.coracle.social",
+  "wss://fanfares.nostr1.com",
+];
+
 /** Readable lowercase alphabet with 0/o/1/l removed. */
 const ROOM_ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789";
 const ROOM_ID_LENGTH = 8;
@@ -142,13 +159,14 @@ export async function openRoom(
   roomId: string,
   _isHost = false,
 ): Promise<{ room: Room; self: SelfInfo }> {
-  const relayUrls = getSignalRelayUrls();
+  const overrideUrls = getSignalRelayUrls();
+  const relayUrls = overrideUrls ?? [...DEFAULT_RELAY_URLS];
   const room = joinRoom(
     {
       appId: APP_ID,
       maxUsers: MAX_ROOM_USERS,
       identity: "local",
-      ...(relayUrls ? { relayConfig: { urls: relayUrls, redundancy: 1 } } : {}),
+      relayConfig: { urls: relayUrls, redundancy: relayUrls.length },
     },
     roomId,
   );

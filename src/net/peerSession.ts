@@ -47,7 +47,7 @@ import { generateRoomId, MAX_ROOM_USERS, openRoom, sanitizeRoomId } from "./room
 
 export const INTERPOLATION_DELAY_SECONDS = 0.12;
 export const MAX_EXTRAPOLATION_SECONDS = 0.05;
-export const DEFAULT_JOIN_TIMEOUT_MS = 12000;
+export const DEFAULT_JOIN_TIMEOUT_MS = 30000;
 export const HELLO_INTERVAL_MS = 1000;
 export const LEADER_SYNC_INTERVAL_MS = 350;
 export const LEADER_TIMEOUT_MS = 4000;
@@ -2269,6 +2269,11 @@ export async function createPeerNet(opts: PeerNetOptions): Promise<PeerNet> {
           reject("error", message);
           return;
         }
+        // Transient relay/SDP failures are retried by Trystero while joining;
+        // keep waiting (up to the join timeout) instead of flashing a warning.
+        return;
+      }
+      if (code === "relay-failed") {
         try {
           opts.onConnectionIssue?.("reconnecting");
         } catch {
@@ -2277,16 +2282,12 @@ export async function createPeerNet(opts: PeerNetOptions): Promise<PeerNet> {
         return;
       }
       if (
-        code === "relay-failed" ||
         code === "peer-connect-failed" ||
         code === "handshake-failed" ||
         code === "decrypt-failed"
       ) {
-        try {
-          opts.onConnectionIssue?.("reconnecting");
-        } catch {
-          // ignore
-        }
+        // Per-peer connection attempts are retried automatically; don't claim
+        // the whole room is unstable just because one attempt failed.
         return;
       }
       try {

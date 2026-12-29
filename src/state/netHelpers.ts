@@ -289,7 +289,8 @@ export function rejectModal(reason: RejectReason, detail?: string): SystemModalM
       return {
         kind: "join-failed",
         title: "Could not join room",
-        message: "The host didn't answer in time. Check the code and try again.",
+        message:
+          "Couldn't reach anyone in that room in time. Check the room code, make sure someone still has the room open, then try again.",
         okLabel: "OK",
         leavesToLanding: true,
       };
