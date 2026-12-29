@@ -120,7 +120,9 @@ One unified session class for every peer (`createPeerNet(opts): Promise<PeerNet>
   resumeToken, label, penguins), saved run meta/state (`icicle:peer-run-meta:<roomId>`,
   `icicle:peer-run-state:<roomId>`), and client id. Run state is flushed on every leader sync
   and on `pagehide`/visibility hidden.
-- On app start `resumeActiveRoom()` silently opens the saved room (no Join click), restores the
+- On app start `resumeActiveRoom()` silently opens the saved room (no Join click) only when the
+  URL has no `?room=` invite or the invite matches the saved room; a different invite link in
+  the same tab clears the stale active room/saved run first so the new link wins. It restores the
   saved party (including extra local penguins) and sends `hello` + `state-request`. If peers are
   still in a run, their leader sends `phase run-start`/`sync` and the page enters as a follower
   with its own seats. If the page was the leader and a remaining peer already took over, it

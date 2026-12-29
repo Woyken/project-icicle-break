@@ -860,6 +860,53 @@ test.describe("online multiplayer (host + guest over local relay)", () => {
     await guest.context.close();
   });
 
+  test("a new invite link in the same tab overrides a stale saved room session", async ({
+    page,
+    browser,
+  }) => {
+    const oldLink = await hostCreatesRoom(page, "OldHost");
+    const guest = await joinGuest(browser, relay.url, oldLink, "Phone", page);
+    const guestPage = guest.page;
+
+    // Second host in a separate context (the new room the phone wants to join).
+    const compact = Boolean(process.env.CI) || process.env.E2E_NO_GPU === "1";
+    const current = new URL(page.url());
+    const host2Context = await browser.newContext({
+      baseURL: `${current.origin}${current.pathname}`,
+      ...(compact ? { viewport: { width: 800, height: 450 } } : {}),
+    });
+    await installRelay(host2Context, relay.url);
+    const host2 = await host2Context.newPage();
+    const newLink = await hostCreatesRoom(host2, "NewHost");
+    const newCode = (await host2.getByTestId("room-code").innerText()).trim();
+
+    // Navigate the phone's SAME tab from the old room to the new invite link:
+    // sessionStorage still holds the old active room, but the invite must win.
+    await guestPage.goto(newLink);
+    await expect(guestPage.locator('[data-screen="landing"]')).toBeVisible();
+    await expect(guestPage.getByTestId("join-code")).toHaveValue(newCode);
+    await guestPage.getByTestId("join-button").click();
+    await expect(guestPage.locator('[data-screen="lobby"]')).toBeVisible({
+      timeout: PEERS_TIMEOUT,
+    });
+    await waitForUi(
+      guestPage,
+      `ui.netRole === 'peer' && ui.roomId === ${JSON.stringify(newCode)} && ui.peerCount === 2 && ui.lobbyDevices.length === 2`,
+      null,
+      PEERS_TIMEOUT,
+    );
+    await waitForUi(
+      host2,
+      "ui.netRole === 'peer' && ui.peerCount === 2 && ui.lobbyDevices.length === 2",
+      null,
+      PEERS_TIMEOUT,
+    );
+    await expect(host2.getByTestId("remote-penguin-name")).toHaveText(["Phone"]);
+
+    await host2Context.close();
+    await guest.context.close();
+  });
+
   test("solo room: page reload rejoins the lobby and restores an active run from saved state", async ({
     page,
   }) => {

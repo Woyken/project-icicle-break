@@ -23,7 +23,7 @@ import {
   type PeerRunContext,
 } from "../net/peerSession";
 import type { NetRosterEntry } from "../net/protocol";
-import { buildJoinUrl, sanitizeRoomId } from "../net/room";
+import { buildJoinUrl, parseRoomFromSearch, sanitizeRoomId } from "../net/room";
 import { createRun } from "../sim/createRun";
 import * as audioBridge from "./audioBridge";
 import { partyForRun, replaceParty, screen, setScreen } from "./appState";
@@ -424,6 +424,14 @@ export async function resumeActiveRoom(): Promise<boolean> {
   if (screen() !== "landing") return false;
   const saved = loadActivePeerSession();
   if (!saved) return false;
+  // A fresh invite link in the same mobile tab must win over leftover
+  // sessionStorage from an older room (incognito/new tab has none, which hid this).
+  const invitedRoom = parseRoomFromSearch();
+  if (invitedRoom && invitedRoom !== saved.roomId) {
+    clearActivePeerSession();
+    clearSavedPeerRun(saved.roomId);
+    return false;
+  }
   return openPeerRoom("resume", saved.roomId, {
     clientId: saved.clientId,
     joinedAt: saved.joinedAt,
