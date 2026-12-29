@@ -31,16 +31,6 @@ export const BASE_VIEW_H = 576;
 /** Exponential smoothing time constant for the camera position (spec §4). */
 export const CAMERA_TAU = 0.15;
 export const ZOOM_TAU = 0.2;
-/**
- * Multi-local zoom-out (no split panes until M3): fit the projected bounding box of ALL
- * local penguins inside 80% of the pane, zooming out to at most 0.30× base (never below an
- * absolute floor of 0.28) so one teammate cannot drag the view into empty snow.
- */
-export const MIN_MULTI_ZOOM_FACTOR = 0.3;
-export const MIN_MULTI_ZOOM_FLOOR = 0.28;
-export const MULTI_FIT_FRACTION = 0.8;
-/** Padding around the local penguin bounding box when fitting (world px). */
-export const MULTI_FIT_PADDING = 96;
 /** Headroom above the 16×11 room for walls / tall props. */
 export const ROOM_HEADROOM = 104;
 
@@ -147,34 +137,15 @@ export function interiorZoom(interior: InteriorState | null, paneW: number, pane
 }
 
 /**
- * Field / results camera: follow the local centroid, zooming out (down to 0.55× base) so
- * multiple local penguins stay inside 72 % of the pane. Never split panes (M3).
+ * Field / results single-pane camera: follow the local centroid at base zoom (spec §4).
+ * When local penguins separate far enough, `splitViewMath` switches to multiple panes
+ * instead of zooming out.
  */
 function fieldPose(locals: readonly Penguin[], paneW: number, paneH: number): CameraPose {
   const base = baseZoom(paneW, paneH);
   const centre = centroidOf(locals);
   const target = groundToScreen(centre.x, centre.y);
-  let zoom = base;
-  if (locals.length >= 2) {
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
-    for (const p of locals) {
-      const s = groundToScreen(p.x, p.y);
-      minX = Math.min(minX, s.x);
-      maxX = Math.max(maxX, s.x);
-      minY = Math.min(minY, s.y);
-      maxY = Math.max(maxY, s.y);
-    }
-    const spanW = maxX - minX + MULTI_FIT_PADDING;
-    const spanH = maxY - minY + MULTI_FIT_PADDING;
-    const fitX = (paneW * MULTI_FIT_FRACTION) / Math.max(1, spanW);
-    const fitY = (paneH * MULTI_FIT_FRACTION) / Math.max(1, spanH);
-    const floor = Math.min(base, Math.max(MIN_MULTI_ZOOM_FLOOR, base * MIN_MULTI_ZOOM_FACTOR));
-    zoom = clamp(Math.min(base, fitX, fitY), floor, base);
-  }
-  return { x: target.x, y: target.y, zoom };
+  return { x: target.x, y: target.y, zoom: base };
 }
 
 /** Boss camera: 60% local centroid + 40% arena centre, zoomed out a touch for the arena. */

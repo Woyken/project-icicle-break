@@ -286,10 +286,14 @@ export function createPixiStage(host: HTMLElement): PixiStage;
   `spritePath(key)` + `import.meta.env.BASE_URL` (all `SPRITE_SPECS`). The renderer must not
   crash if a frame is rendered before textures finish loading (keep latest and draw as soon as ready).
 - Camera: world pixels via `groundToScreen`; field/boss follows local centroid with exponential
-  smoothing τ = 0.15 s; zoom `min(max(w/1024, h/576), 2)`. With multiple local penguins in one
-  pane, zoom out (down to 0.55× base) to keep them in view without split panes (full split view
-  is M3). Interior: fit the 16×11 room, static centre. Collapse: look at the collapsing igloo.
-  Boss: keep the arena readable, centred between arena centre and local centroid.
+  smoothing τ = 0.15 s; zoom `min(max(w/1024, h/576), 2)`. Field split view: with 2+ local
+  penguins, once their screen-projected span exceeds 0.8 of the pane on either axis, partition
+  recursively along the dominant axis at the largest gap until each cluster fits 0.6 of its
+  allocated pane (equal shares by leaf count); sibling clusters merge when the combined group
+  fits 0.6; pane rects/cameras animate over 0.35 s ease-out. Each pane renders the shared world
+  with its own camera and indicators. Interior: fit the 16×11 room, static centre. Collapse:
+  look at the collapsing igloo. Boss: keep the arena readable, centred between arena centre and
+  local centroid.
 - Layers/requirements: snow ground tiles (visible pool), ground decals/decorations/entry ring,
   world props + y-sorted entities (penguins with equipment overlays + cold stages, enemies,
   boss, fires, shelter, igloo/door/chest/obstacles, wrecks, room walls/floor/mats/rug/chest),
