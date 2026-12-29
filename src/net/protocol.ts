@@ -57,6 +57,8 @@ export interface NetRosterPenguin {
   name: string;
   colorIndex: number;
   penguinId: number | null;
+  /** Ready-vote checkmark for this player (all local penguins on a device vote together). */
+  ready?: boolean;
 }
 
 export interface NetRosterEntry {

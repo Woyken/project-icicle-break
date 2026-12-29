@@ -247,18 +247,18 @@ test.describe("online multiplayer (host + guest over local relay)", () => {
     await expect(guestPage.getByTestId("net-status")).toContainText(
       "Connected · 2 devices · 2 penguins · peer-to-peer",
     );
-    await expect(guestPage.getByTestId("device-own")).toContainText("Peer · You");
-    await expect(guestPage.getByTestId("device-remote")).toContainText("Peer");
+    await expect(guestPage.locator(".party-panel .panel-title")).toHaveText("Players");
+    await expect(guestPage.getByTestId("player-card")).toHaveCount(2);
     await expect(guestPage.getByTestId("remote-penguin-name")).toHaveText(["Aurora"]);
     await expect(guestPage.getByTestId("party-name-0")).toHaveValue("Nova");
     await expect(guestPage.locator(".party-panel .chip")).toHaveText("2 / 6 penguins");
     await expectNoHorizontalOverflow(guestPage, "guest online lobby");
 
-    // Host lobby: sees the guest device + penguin, start enabled, connected status.
-    await expect(page.getByTestId("device-own")).toContainText("Peer · You");
-    await expect(page.getByTestId("device-remote")).toContainText("Peer");
-    await expect(page.getByTestId("device-remote")).toContainText("Nova");
+    // Host lobby: sees the guest player in the same flat list, start enabled, connected status.
+    await expect(page.locator(".party-panel .panel-title")).toHaveText("Players");
+    await expect(page.getByTestId("player-card")).toHaveCount(2);
     await expect(page.getByTestId("remote-penguin-name")).toHaveText(["Nova"]);
+    await expect(page.getByTestId("party-name-0")).toHaveValue("Aurora");
     await expect(page.getByTestId("net-status")).toContainText(
       "Connected · 2 devices · 2 penguins · peer-to-peer",
     );
@@ -284,22 +284,14 @@ test.describe("online multiplayer (host + guest over local relay)", () => {
     await guestPage.getByTestId("add-local-penguin").click();
     await waitForUi(page, totalExpr(3), null, SYNC_TIMEOUT);
     await expect(page.locator(".party-panel .chip")).toHaveText("3 / 6 penguins");
-    await expect(page.getByTestId("device-remote").getByTestId("remote-penguin-name")).toHaveText([
-      "Nova",
-      "Pebble",
-    ]);
+    await expect(page.getByTestId("remote-penguin-name")).toHaveText(["Nova", "Pebble"]);
     await expect(guestPage.locator(".party-panel .chip")).toHaveText("3 / 6 penguins");
     // Host adds a local penguin → guest sees 4 total and both remote names.
     await page.getByTestId("add-local-penguin").click();
     await waitForUi(guestPage, totalExpr(4), null, SYNC_TIMEOUT);
     await expect(guestPage.locator(".party-panel .chip")).toHaveText("4 / 6 penguins");
-    await expect(
-      guestPage.getByTestId("device-remote").getByTestId("remote-penguin-name"),
-    ).toHaveText(["Aurora", "Pebble"]);
-    await expect(page.getByTestId("device-remote").getByTestId("remote-penguin-name")).toHaveText([
-      "Nova",
-      "Pebble",
-    ]);
+    await expect(guestPage.getByTestId("remote-penguin-name")).toHaveText(["Aurora", "Pebble"]);
+    await expect(page.getByTestId("remote-penguin-name")).toHaveText(["Nova", "Pebble"]);
     // Remove one on each side → back to 2 total, names follow.
     await guestPage.getByTestId("remove-penguin-1").click();
     await waitForUi(page, totalExpr(3), null, SYNC_TIMEOUT);
@@ -966,6 +958,8 @@ test.describe("online multiplayer (host + guest over local relay)", () => {
     );
     await expect(page.getByTestId("start-countdown")).toContainText("Starting in ");
     await expect(thirdPage.getByTestId("start-countdown")).toContainText("Starting in ");
+    await expect(page.getByTestId("ready-status")).toContainText("2 / 3 ready");
+    await expect(page.getByTestId("ready-badge")).toHaveCount(2);
     const remaining = (await getUi(page)).countdownRemainingMs ?? 0;
     expect(remaining).toBeGreaterThan(0);
     expect(remaining).toBeLessThanOrEqual(5000);

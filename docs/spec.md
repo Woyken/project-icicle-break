@@ -27,8 +27,8 @@ accounts, cross-run persistence, per-player-count difficulty scaling, item rarit
 
 > **Revision (post playtest):** multiplayer is now **hostless peer-to-peer** — equal peers,
 > temporary simulation leader with automatic failover, full-state replication and reload resume.
-> Lobby start is a ready vote: at least half the devices press Start run (✓ badge), then a 5 s
-> countdown starts the run and cancels if support drops. Joining or refreshing during an active
+> Lobby start is a ready vote: at least half the players/penguins are ready (every local penguin
+> counts and shows ✓), then a 5 s countdown starts the run and cancels if support drops. Joining or refreshing during an active
 > run waits in the lobby with a “Game in progress” status until the run returns everyone to
 > lobby. See [`mp-contract.md`](mp-contract.md) for the current protocol. “Host” below means the
 > temporary simulation leader of the current run; any peer can start/return to lobby.

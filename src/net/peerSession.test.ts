@@ -739,7 +739,97 @@ describe("hostless peer rooms over fake WebRTC", () => {
     await b.leave();
   });
 
-  it("starts a 5s countdown only when at least half the devices are ready and cancels if support drops", async () => {
+  it("counts ready checkmarks per player/penguin, not per device", async () => {
+    const a = await createPeerNet({
+      mode: "create",
+      clientId: "client-players-a",
+      roomId: "peer-room-players",
+      label: "A",
+      penguins: [
+        { name: "A1", colorIndex: 0 },
+        { name: "A2", colorIndex: 1 },
+        { name: "A3", colorIndex: 2 },
+      ],
+      joinedAt: 100,
+    });
+    const b = await createPeerNet({
+      mode: "join",
+      clientId: "client-players-b",
+      roomId: "peer-room-players",
+      label: "B",
+      penguins: [{ name: "B1", colorIndex: 3 }],
+      joinedAt: 200,
+    });
+    const c = await createPeerNet({
+      mode: "join",
+      clientId: "client-players-c",
+      roomId: "peer-room-players",
+      label: "C",
+      penguins: [{ name: "C1", colorIndex: 4 }],
+      joinedAt: 300,
+    });
+    const d = await createPeerNet({
+      mode: "join",
+      clientId: "client-players-d",
+      roomId: "peer-room-players",
+      label: "D",
+      penguins: [{ name: "D1", colorIndex: 5 }],
+      joinedAt: 400,
+    });
+    await wait(60);
+    // 3 local players on A + 3 remote phone players = 6 players -> need 3 checkmarks.
+    expect(a.getLobby().totalPenguins).toBe(6);
+    expect(a.getLobby().requiredReady).toBe(3);
+    expect(a.getLobby().readyCount).toBe(0);
+
+    b.setReady(true);
+    await wait(60);
+    expect(a.getLobby().readyCount).toBe(1);
+    expect(a.getLobby().countdownRemainingMs).toBeNull();
+    c.setReady(true);
+    await wait(60);
+    expect(a.getLobby().readyCount).toBe(2);
+    expect(a.getLobby().countdownRemainingMs).toBeNull();
+
+    // Third remote phone checkmark reaches 3/6 players -> countdown starts.
+    d.setReady(true);
+    await wait(90);
+    expect(a.getLobby().readyCount).toBe(3);
+    expect(a.getLobby().countdownRemainingMs).not.toBeNull();
+    expect(a.getLobby().countdownInitiatorId).toBe(b.selfPeerId);
+    const roster = a.getLobby().devices;
+    expect(roster.find((x) => x.peerId === a.selfPeerId)?.penguins.every((p) => !p.ready)).toBe(
+      true,
+    );
+    expect(
+      roster
+        .filter((x) => x.peerId !== a.selfPeerId)
+        .flatMap((x) => x.penguins)
+        .every((p) => p.ready === true),
+    ).toBe(true);
+
+    // Dropping support cancels; the device with 3 local penguins adds 3 checkmarks at once.
+    d.setReady(false);
+    await wait(90);
+    expect(a.getLobby().readyCount).toBe(2);
+    expect(a.getLobby().countdownRemainingMs).toBeNull();
+    a.setReady(true);
+    await wait(90);
+    expect(a.getLobby().readyCount).toBe(5);
+    expect(a.getLobby().countdownRemainingMs).not.toBeNull();
+    expect(a.getLobby().countdownInitiatorId).toBe(a.selfPeerId);
+    const ownReadyPenguins =
+      a.getLobby().devices.find((x) => x.peerId === a.selfPeerId)?.penguins ?? [];
+    expect(ownReadyPenguins).toHaveLength(3);
+    expect(ownReadyPenguins.every((p) => p.ready === true)).toBe(true);
+
+    await a.leave();
+    await b.leave();
+    await c.leave();
+    await d.leave();
+  });
+
+  it("starts a 5s countdown only when at least half the players are ready and cancels if support drops", async () => {
     const a = await createPeerNet({
       mode: "create",
       clientId: "client-ready-a",

@@ -68,10 +68,12 @@ One unified session class for every peer (`createPeerNet(opts): Promise<PeerNet>
 
 ### Lobby ready vote + 5 s start countdown
 
-- Pure helper `requiredReadyCount(deviceCount) = max(1, ceil(devices / 2))` (1 of 1–2, 2 of 3–4,
-  3 of 5–6). Each device toggles `PeerNet.setReady(ready)`; readiness is carried in `hello` and
-  rendered as a ✓ badge on its roster card and on the Start run button.
-- When at least the required number of admitted lobby devices are ready and no run is active:
+- Pure helpers `requiredReadyCount(playerCount) = max(1, ceil(players / 2))` and
+  `readyPlayerCount(members)` sum **all local penguins** of ready devices. A device toggles
+  `PeerNet.setReady(ready)`, which marks every one of its local penguins ready in `hello` and
+  renders a ✓ badge on each of its penguin cards and on the Start run button. Example: 3 local
+  players on one device + 3 remote phone players = 6 players -> need **3 checkmarks**.
+- When at least the required number of admitted lobby players are ready and no run is active:
   the earliest-joined ready device becomes countdown initiator (deterministic; only it starts
   the timer). It broadcasts `countdown { active: true, initiator, remainingMs }` at start and
   every ~450 ms; peers show a synced `Starting in 5…` countdown. Any change that drops ready
@@ -128,9 +130,10 @@ One unified session class for every peer (`createPeerNet(opts): Promise<PeerNet>
 - `netMode: "local" | "peer"`; `netLobby` has `role: "peer"`, room link/QR, devices, `leaderId`,
   `leaderEpoch`. Debug `ui.netRole` = `local|peer`; `ui.simRole` = `local|leader|follower`.
 - Landing: **Create room** / **Join** unchanged; boot auto-resumes an active room.
-- Lobby: every peer sees the same share panel (link/QR/code), roster with editable local
-  penguins and read-only remote penguins, per-device ✓ Ready badges, **Start run/Ready** toggle
-  for any peer, ready count + required count, and a synced “Starting in N…” 5-second countdown.
+- Lobby: every peer sees the same share panel (link/QR/code) and one flat **Players** list of
+  separate penguins/players (no device/party grouping), editable local players and read-only
+  remote players, per-player ✓ Ready checkmarks, **Start run/Ready** toggle for any peer, ready
+  count + required count, and a synced “Starting in N…” 5-second countdown.
   While a run is active a waiting peer sees the disabled “Game in progress — waiting for it to
   end…” status instead of the start controls. Room-full rejections still use the system modal.
 - Results: every peer has **Play again** (starts new run for the room) and **Back to lobby**

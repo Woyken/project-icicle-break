@@ -1269,6 +1269,26 @@ kbd {
   border-radius: 3px;
 }
 
+.party-ready {
+  position: absolute;
+  right: 3px;
+  top: 3px;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  font-family: var(--font-display);
+  font-size: 0.72rem;
+  font-weight: 900;
+  line-height: 1;
+  color: #04211d;
+  background: var(--aurora-teal);
+  border: 2px solid var(--ink);
+  border-radius: 4px;
+  box-shadow: 0 2px 0 var(--ink);
+}
+
 .party-info {
   min-width: 0;
   display: flex;

@@ -47,8 +47,9 @@ Every pull request gets a preview at `https://woyken.github.io/project-icicle-br
    local penguins, start a run, or bring the room back to Base Camp; the roster is capped at 6
    penguins total.
 3. Press **Start run** to ready up (a ✓ badge appears on your device). Once at least half the
-   devices in the room are ready (rounded up: 1 of 2, 2 of 3, 2 of 4…), a **5-second countdown**
-   starts; if support drops below half, the countdown cancels. When it finishes, all devices
+   **players/penguins** in the room are ready (rounded up: 1 of 2, 2 of 3, 3 of 6…; every local
+   penguin counts and gets its own ✓, so 3 local + 3 remote players needs 3 checkmarks), a
+   **5-second countdown** starts; if support drops below half, the countdown cancels. When it finishes, all devices
    enter the run. One peer temporarily drives the 30 Hz simulation while every peer keeps a
    full replicated copy; the others see the world through interpolated 15 Hz snapshots and steer
    their own penguins with the same controls.
@@ -91,9 +92,10 @@ camera; full dynamic split view remains a later pass.
   `maxUsers: 6`, open-to-link rooms, plain room ids, no game server, no permanent host role and
   no `roles` plugin — every device joins as an equal peer.
 - **Lobby & invites:** room link (`?room=<id>`), copy button, QR code (rendered with `qrcode`),
-  device-grouped roster shared by every peer, editable local penguins, read-only remote
-  penguins, connection/signalling status, Start run/Ready toggle with ✓ badges on every device,
-  half-the-devices ready threshold and a synced 5-second start countdown (cancels if readiness
+  one flat shared list of separate players (no device/party grouping), editable local penguins,
+  read-only remote penguins, connection/signalling status, Start run/Ready toggle with ✓ badges
+  on every penguin/player,
+  half-the-players ready threshold and a synced 5-second start countdown (cancels if readiness
   drops below half). Joining or refreshing while a run is active waits in the lobby with a
   “Game in progress” status until the run returns everyone to Base Camp.
 - **Leaderless sync:** one peer is elected as a temporary simulation leader per run (epoch 1),
@@ -223,7 +225,7 @@ docs/         requirements, spec, implementation + multiplayer contracts, review
 
 ### Testing & CI/CD
 
-- **521 unit/component tests across 26 files** cover heat math, thaw/carry/frostbite, all 18
+- **522 unit/component tests across 26 files** cover heat math, thaw/carry/frostbite, all 18
   items and set bonuses, weapons + pierce + Flurry, enemy/boss AI, offers/chests/swap, exit
   timer, spawning, leg/room generation, audio mapping/payload budget, HUD models, input mapping,
   camera/boss/weather/transition math, the binary multiplayer codec + hostless peer session

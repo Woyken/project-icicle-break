@@ -132,9 +132,10 @@ export default function RoomSharePanel(props: RoomSharePanelProps) {
             whoever opens it joins this room.
           </p>
           <p class="room-note">
-            Everyone is an equal peer: press <strong>Start run</strong> to ready up — when at least
-            half the devices are ready, a 5-second countdown starts the run. Anyone can bring the
-            room back to Base Camp. If someone reloads or drops, the rest keep playing.
+            Everyone is an equal peer: press <strong>Start run</strong> to mark your penguins ready
+            — when at least half the players (✓ checkmarks) are ready, a 5-second countdown starts
+            the run. Anyone can bring the room back to Base Camp. If someone reloads or drops, the
+            rest keep playing.
           </p>
         </div>
       </div>

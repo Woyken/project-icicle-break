@@ -63,6 +63,7 @@ export interface NetLobbyState {
   requiredReady: number;
   countdownRemainingMs: number | null;
   countdownInitiatorId: string | null;
+  totalPenguins: number;
 }
 
 export interface DebugNetInfo {
@@ -171,6 +172,8 @@ function applyPeerLobby(view: NetPeerLobby): void {
     requiredReady: view.requiredReady ?? 1,
     countdownRemainingMs: view.countdownRemainingMs ?? null,
     countdownInitiatorId: view.countdownInitiatorId ?? null,
+    totalPenguins:
+      view.totalPenguins ?? (view.devices ?? []).reduce((sum, d) => sum + d.penguins.length, 0),
   });
 }
 

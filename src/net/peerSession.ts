@@ -362,11 +362,31 @@ export interface PeerLobbyMember {
   ready?: boolean;
 }
 
-/** At least half of the devices in the lobby must press Start/Ready: ceil(n / 2). */
-export function requiredReadyCount(deviceCount: number): number {
-  const count = Number.isFinite(deviceCount) ? Math.max(0, Math.trunc(deviceCount)) : 0;
+/**
+ * At least half of all players/penguins in the lobby must be ready: ceil(players / 2).
+ * A device's Start/Ready button marks all of its local penguins ready, so e.g. 3 local
+ * players + 3 remote phone players = 6 players -> 3 checkmarks needed.
+ */
+export function requiredReadyCount(playerCount: number): number {
+  const count = Number.isFinite(playerCount) ? Math.max(0, Math.trunc(playerCount)) : 0;
   if (count <= 1) return 1;
   return Math.ceil(count / 2);
+}
+
+/** Number of individual players/penguins ready across the admitted devices. */
+export function readyPlayerCount(members: readonly PeerLobbyMember[]): number {
+  let ready = 0;
+  for (const member of members) {
+    if (member.ready === true) ready += member.penguins.length;
+  }
+  return ready;
+}
+
+/** Total individual players/penguins across the admitted devices. */
+export function totalPlayerCount(members: readonly PeerLobbyMember[]): number {
+  let total = 0;
+  for (const member of members) total += member.penguins.length;
+  return total;
 }
 
 /** Sorts connected members deterministically and applies the 6-device / 6-penguin cap. */
@@ -400,6 +420,7 @@ export function buildLobbyRoster(
       name: penguin.name,
       colorIndex: penguin.colorIndex,
       penguinId: nextId++,
+      ready: member.ready === true,
     })),
   }));
 }
@@ -797,8 +818,8 @@ export async function createPeerNet(opts: PeerNetOptions): Promise<PeerNet> {
   function getLobby(): NetPeerLobby {
     const devices = buildRosterView();
     const admitted = admittedLobbyMembers();
-    const readyCount = admitted.filter((member) => member.ready === true).length;
-    const requiredReady = requiredReadyCount(admitted.length);
+    const readyCount = readyPlayerCount(admitted);
+    const requiredReady = requiredReadyCount(totalPlayerCount(admitted));
     const countdownActive = countdownInitiator !== null && countdownEndsAt > Date.now();
     return {
       role: "peer",
@@ -913,11 +934,9 @@ export async function createPeerNet(opts: PeerNetOptions): Promise<PeerNet> {
     emitLobby();
   }
 
-  function countdownThresholdMet(
-    admitted: PeerLobbyMember[],
-    readyMembers: PeerLobbyMember[],
-  ): boolean {
-    return admitted.length >= 1 && readyMembers.length >= requiredReadyCount(admitted.length);
+  function countdownThresholdMet(admitted: PeerLobbyMember[]): boolean {
+    const totalPlayers = totalPlayerCount(admitted);
+    return totalPlayers >= 1 && readyPlayerCount(admitted) >= requiredReadyCount(totalPlayers);
   }
 
   function ensureCountdownTimer(): void {
@@ -932,13 +951,12 @@ export async function createPeerNet(opts: PeerNetOptions): Promise<PeerNet> {
       if (remaining <= 0) {
         if (countdownInitiator === selfId) {
           const admitted = admittedLobbyMembers();
-          const readyMembers = admitted.filter((member) => member.ready === true);
           const selfMember = members.get(selfId);
           const stillValid =
             currentMeta === null &&
             waitingRunKey === null &&
             selfMember?.ready === true &&
-            countdownThresholdMet(admitted, readyMembers);
+            countdownThresholdMet(admitted);
           if (!stillValid) {
             clearCountdown(true);
             return;
@@ -982,7 +1000,7 @@ export async function createPeerNet(opts: PeerNetOptions): Promise<PeerNet> {
     }
     const admitted = admittedLobbyMembers();
     const readyMembers = admitted.filter((member) => member.ready === true);
-    if (!countdownThresholdMet(admitted, readyMembers)) {
+    if (!countdownThresholdMet(admitted)) {
       if (countdownInitiator !== null) clearCountdown(true);
       return;
     }
@@ -1041,7 +1059,7 @@ export async function createPeerNet(opts: PeerNetOptions): Promise<PeerNet> {
     if (currentMeta !== null || waitingRunKey !== null) return;
     const admitted = admittedLobbyMembers();
     const readyMembers = admitted.filter((member) => member.ready === true);
-    if (!countdownThresholdMet(admitted, readyMembers)) return;
+    if (!countdownThresholdMet(admitted)) return;
     const initiatorMember = members.get(initiator);
     if (!initiatorMember || !initiatorMember.connected || !initiatorMember.ready) return;
     if (readyMembers[0]?.clientId !== initiator) return;
