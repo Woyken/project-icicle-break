@@ -148,11 +148,7 @@ export async function openRoom(
       appId: APP_ID,
       maxUsers: MAX_ROOM_USERS,
       identity: "local",
-      // Keep Trystero's default relay pool selection, but don't spam the
-      // console when an individual public relay is rate-limited/offline.
-      relayConfig: relayUrls
-        ? { urls: relayUrls, redundancy: 1, warnOnRelayFailure: false }
-        : { warnOnRelayFailure: false },
+      ...(relayUrls ? { relayConfig: { urls: relayUrls, redundancy: 1 } } : {}),
     },
     roomId,
   );

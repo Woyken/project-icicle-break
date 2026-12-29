@@ -12,13 +12,12 @@ is unchanged.
   links for compatibility, but new rooms use plain lowercase ids), `parseRoomFromSearch`,
   `buildJoinUrl`, `getSignalRelayUrls` (E2E `window.__ICICLE_RELAY_URLS__` hook).
 - `openRoom(roomId, _isHost?)` calls Trystero `joinRoom({ appId, maxUsers, identity: "local",
-  relayConfig }, roomId)` — no `roles` plugin, no self-certifying host suffix. Signalling uses
-  Trystero's default public Nostr relay pool selection unless the E2E/local
-  `window.__ICICLE_RELAY_URLS__` hook is set; `warnOnRelayFailure: false` keeps per-relay
-  rate-limit/offline console spam quiet while keeping the default relay behavior. Every peer
-  opens the same plain room id, so a reloaded page rejoins the exact room. Join timeout is 30 s
-  to allow Trystero's ICE/SDP retries; transient per-peer/relay errors while connecting do not
-  flash the global connection warning.
+  ...(relayUrls ? { relayConfig } : {}) }, roomId)` — no `roles` plugin, no self-certifying host
+  suffix. Signalling uses Trystero's default public Nostr relay pool selection (including its
+  normal relay warnings) unless the E2E/local `window.__ICICLE_RELAY_URLS__` hook is set. Every
+  peer opens the same plain room id, so a reloaded page rejoins the exact room. Join timeout is
+  30 s to allow Trystero's ICE/SDP retries; transient per-peer/relay errors while connecting do
+  not flash the global connection warning.
 
 ## `src/net/protocol.ts`
 
