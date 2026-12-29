@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
-import { BOSS_PENGUIN_CLAMP, KNOCKBACK_HALF_LIFE, PENGUIN_RADIUS } from "../constants";
+import {
+  BASE_MOVE_SPEED,
+  BOSS_PENGUIN_CLAMP,
+  KNOCKBACK_HALF_LIFE,
+  PENGUIN_RADIUS,
+} from "../constants";
 import { createEmptyEquipment } from "../items";
 import { createRng } from "../rng";
 import type { Boss, LegLayout, Penguin, RunState } from "../types";
@@ -124,8 +129,8 @@ describe("updateMovement", () => {
     });
     updateMovement(state, 0.5);
     const c = Math.SQRT1_2;
-    expect(p.x).toBeCloseTo(2.6 * c * 0.5, 9);
-    expect(p.y).toBeCloseTo(-2.6 * c * 0.5, 9);
+    expect(p.x).toBeCloseTo(BASE_MOVE_SPEED * c * 0.5, 9);
+    expect(p.y).toBeCloseTo(-BASE_MOVE_SPEED * c * 0.5, 9);
     expect(p.facingX).toBeCloseTo(c, 9);
     expect(p.facingY).toBeCloseTo(-c, 9);
   });
@@ -138,8 +143,8 @@ describe("updateMovement", () => {
     });
     updateMovement(state, 0.5);
     const c = Math.SQRT1_2;
-    expect(p.x).toBeCloseTo(2.6 * c * 0.5, 9);
-    expect(p.y).toBeCloseTo(2.6 * c * 0.5, 9);
+    expect(p.x).toBeCloseTo(BASE_MOVE_SPEED * c * 0.5, 9);
+    expect(p.y).toBeCloseTo(BASE_MOVE_SPEED * c * 0.5, 9);
   });
 
   it("applies equipment and carrying speed multipliers", () => {
@@ -157,9 +162,9 @@ describe("updateMovement", () => {
       },
     });
     updateMovement(state, 1);
-    expect(skater.x - 0).toBeCloseTo(2.6 * 1.15, 9);
-    expect(carrier.x - 20).toBeCloseTo(2.6 * 0.6, 9);
-    expect(loaded.x - 60).toBeCloseTo(2.6 * 1.15 * 0.6, 9);
+    expect(skater.x - 0).toBeCloseTo(BASE_MOVE_SPEED * 1.15, 9);
+    expect(carrier.x - 20).toBeCloseTo(BASE_MOVE_SPEED * 0.6, 9);
+    expect(loaded.x - 60).toBeCloseTo(BASE_MOVE_SPEED * 1.15 * 0.6, 9);
   });
 
   it("keeps facing unchanged with no movement input", () => {
@@ -191,7 +196,7 @@ describe("updateMovement", () => {
     const combined = obstacle.radius + PENGUIN_RADIUS;
     const dt = 1 / 30;
     // Free-movement position for comparison.
-    const freeStep = 2.6 * dt;
+    const freeStep = BASE_MOVE_SPEED * dt;
     const freeLen = Math.hypot(1, 0.2);
     const freeX = 0.5 + (freeStep * 1) / freeLen;
     const freeY = (freeStep * 0.2) / freeLen;
@@ -316,7 +321,7 @@ describe("updateMovement", () => {
       },
     });
     updateMovement(state, 0.5);
-    expect(carrier.x).toBeCloseTo(1 + 2.6 * 0.6 * 0.5, 9);
+    expect(carrier.x).toBeCloseTo(1 + BASE_MOVE_SPEED * 0.6 * 0.5, 9);
     expect(carrier.y).toBeCloseTo(2, 9);
     expect(frozen.x).toBeCloseTo(carrier.x, 9);
     expect(frozen.y).toBeCloseTo(carrier.y, 9);

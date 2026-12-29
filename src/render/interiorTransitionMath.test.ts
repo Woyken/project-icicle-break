@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  ADVANCE_BLOOM_MAX,
+  ADVANCE_CENTER_BIAS,
+  ADVANCE_DURATION,
+  ADVANCE_EXTERIOR_ZOOM_START,
+  ADVANCE_FADE_DURATION,
+  ADVANCE_HOLD_END,
+  ADVANCE_WASH_MAX,
+  ADVANCE_ZOOM_END,
+  sampleAdvanceTransition,
   ENTER_SNAPSHOT_CENTER_BIAS,
   ENTER_SNAPSHOT_DURATION,
   ENTER_DURATION,
@@ -383,6 +392,118 @@ describe("exit transition timeline (reworked: visible zoom, no white flash)", ()
     const mid = sampleExitTransition(0.6);
     expect(mid.exteriorZoom).toBeGreaterThan(1);
     expect(mid.exteriorZoom).toBeLessThan(EXIT_EXTERIOR_ZOOM_START);
+  });
+});
+
+describe("advance transition timeline (collapse → field / boss)", () => {
+  it("total 0.65–0.75 s, fade finishes before done, everything ends clean", () => {
+    expect(ADVANCE_DURATION).toBeGreaterThanOrEqual(0.65);
+    expect(ADVANCE_DURATION).toBeLessThanOrEqual(0.75);
+    expect(ADVANCE_HOLD_END).toBeGreaterThanOrEqual(0.15);
+    expect(ADVANCE_HOLD_END).toBeLessThanOrEqual(0.2);
+    expect(ADVANCE_HOLD_END + ADVANCE_FADE_DURATION).toBeLessThan(ADVANCE_DURATION);
+    const end = sampleAdvanceTransition(ADVANCE_DURATION);
+    expect(end.snapshotAlpha).toBe(0);
+    expect(end.washAlpha).toBeCloseTo(0, 6);
+    expect(end.bloomAlpha).toBe(0);
+    expect(end.glitter).toBe(0);
+    expect(end.exteriorSettle).toBe(1);
+    expect(end.exteriorZoom).toBe(1);
+    expect(end.done).toBe(true);
+    expect(sampleAdvanceTransition(ADVANCE_DURATION + 1).done).toBe(true);
+  });
+
+  it("starts as an exact copy of the last collapse frame (no cut) and holds briefly", () => {
+    const s = sampleAdvanceTransition(0);
+    expect(s.snapshotAlpha).toBe(1);
+    expect(s.snapshotScale).toBe(1);
+    expect(s.snapshotTowardCenter).toBe(0);
+    expect(s.washAlpha).toBe(0);
+    expect(s.bloomAlpha).toBe(0);
+    expect(s.glitter).toBe(0);
+    expect(s.exteriorZoom).toBeCloseTo(ADVANCE_EXTERIOR_ZOOM_START, 9);
+    expect(s.exteriorSettle).toBe(0);
+    expect(s.done).toBe(false);
+    // fully opaque through the brief hold
+    for (let t = 0; t <= ADVANCE_HOLD_END; t += 0.02) {
+      expect(sampleAdvanceTransition(t).snapshotAlpha).toBe(1);
+    }
+  });
+
+  it("fades smoothly to 0 before done (easeInOutCubic, monotonic)", () => {
+    let prev = 1;
+    for (let t = 0; t <= ADVANCE_DURATION; t += 0.01) {
+      const a = sampleAdvanceTransition(t).snapshotAlpha;
+      expect(a).toBeLessThanOrEqual(prev + 1e-9);
+      expect(a).toBeGreaterThanOrEqual(0);
+      prev = a;
+    }
+    const mid = sampleAdvanceTransition(ADVANCE_HOLD_END + ADVANCE_FADE_DURATION * 0.5);
+    expect(mid.snapshotAlpha).toBeCloseTo(0.5, 6);
+    expect(
+      sampleAdvanceTransition(ADVANCE_HOLD_END + ADVANCE_FADE_DURATION).snapshotAlpha,
+    ).toBeCloseTo(0, 6);
+    expect(sampleAdvanceTransition(0.3).snapshotAlpha).toBeGreaterThan(0.85);
+    expect(sampleAdvanceTransition(0.4).snapshotAlpha).toBeLessThan(0.65);
+    expect(sampleAdvanceTransition(0.55).snapshotAlpha).toBeLessThan(0.1);
+  });
+
+  it("gentle drift/zoom only (1 → 1.04, bias ≤ 0.16) and restrained wash/bloom (no flash)", () => {
+    expect(ADVANCE_ZOOM_END).toBeGreaterThan(1);
+    expect(ADVANCE_ZOOM_END).toBeLessThanOrEqual(1.06);
+    expect(ADVANCE_CENTER_BIAS).toBeLessThanOrEqual(0.2);
+    expect(ADVANCE_WASH_MAX).toBeLessThanOrEqual(0.25);
+    expect(ADVANCE_BLOOM_MAX).toBeLessThanOrEqual(0.3);
+    let prevScale = 0;
+    let maxWash = 0;
+    let maxBloom = 0;
+    for (let t = 0; t <= ADVANCE_DURATION; t += 0.01) {
+      const s = sampleAdvanceTransition(t);
+      expect(s.snapshotScale).toBeGreaterThanOrEqual(prevScale - 1e-9);
+      expect(s.snapshotScale).toBeLessThanOrEqual(ADVANCE_ZOOM_END + 1e-9);
+      expect(s.snapshotTowardCenter).toBeGreaterThanOrEqual(0);
+      expect(s.snapshotTowardCenter).toBeLessThanOrEqual(ADVANCE_CENTER_BIAS + 1e-9);
+      expect(s.washAlpha).toBeGreaterThanOrEqual(0);
+      expect(s.washAlpha).toBeLessThanOrEqual(ADVANCE_WASH_MAX + 1e-9);
+      expect(s.bloomAlpha).toBeGreaterThanOrEqual(0);
+      expect(s.bloomAlpha).toBeLessThanOrEqual(ADVANCE_BLOOM_MAX + 1e-9);
+      maxWash = Math.max(maxWash, s.washAlpha);
+      maxBloom = Math.max(maxBloom, s.bloomAlpha);
+      prevScale = s.snapshotScale;
+    }
+    const end = sampleAdvanceTransition(ADVANCE_DURATION);
+    expect(end.snapshotScale).toBeCloseTo(ADVANCE_ZOOM_END, 6);
+    expect(end.snapshotTowardCenter).toBeCloseTo(ADVANCE_CENTER_BIAS, 6);
+    // wash/bloom peak mid-transition (around the crossfade) and are zero at both ends
+    expect(maxWash).toBeGreaterThan(0.15);
+    expect(maxBloom).toBeGreaterThan(0.2);
+    expect(sampleAdvanceTransition(0).washAlpha).toBe(0);
+    expect(sampleAdvanceTransition(0.05).bloomAlpha).toBeLessThanOrEqual(0.02);
+    const peak = sampleAdvanceTransition(0.36);
+    expect(peak.washAlpha).toBeCloseTo(ADVANCE_WASH_MAX, 6);
+    expect(peak.bloomAlpha).toBeCloseTo(ADVANCE_BLOOM_MAX, 6);
+  });
+
+  it("new-scene camera settles from ×1.10 to exactly 1.0, monotonic and complete at done", () => {
+    expect(ADVANCE_EXTERIOR_ZOOM_START).toBeGreaterThanOrEqual(1.08);
+    expect(ADVANCE_EXTERIOR_ZOOM_START).toBeLessThanOrEqual(1.12);
+    let prevZoom = ADVANCE_EXTERIOR_ZOOM_START;
+    let prevSettle = 0;
+    for (let t = 0; t <= ADVANCE_DURATION; t += 0.01) {
+      const s = sampleAdvanceTransition(t);
+      expect(s.exteriorSettle).toBeGreaterThanOrEqual(prevSettle - 1e-9);
+      expect(s.exteriorSettle).toBeLessThanOrEqual(1);
+      expect(s.exteriorZoom).toBeLessThanOrEqual(prevZoom + 1e-9);
+      expect(s.exteriorZoom).toBeGreaterThanOrEqual(1);
+      prevZoom = s.exteriorZoom;
+      prevSettle = s.exteriorSettle;
+    }
+    expect(sampleAdvanceTransition(ADVANCE_DURATION).exteriorZoom).toBe(1);
+    expect(sampleAdvanceTransition(ADVANCE_DURATION + 0.5).exteriorZoom).toBe(1);
+    expect(sampleAdvanceTransition(ADVANCE_DURATION * 0.6).exteriorZoom).toBeGreaterThan(1);
+    expect(sampleAdvanceTransition(ADVANCE_DURATION * 0.6).exteriorZoom).toBeLessThan(
+      ADVANCE_EXTERIOR_ZOOM_START,
+    );
   });
 });
 

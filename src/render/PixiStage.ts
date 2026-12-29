@@ -9,7 +9,16 @@
  * (`cameraMath.ts`, `weatherMath.ts`) so it can be unit tested.
  */
 
-import { Application, Container, Graphics, Rectangle, Sprite, Text, Texture } from "pixi.js";
+import {
+  Application,
+  Container,
+  Graphics,
+  Rectangle,
+  RenderTexture,
+  Sprite,
+  Text,
+  Texture,
+} from "pixi.js";
 import {
   BOSS_ARENA_RADIUS,
   BOSS_INTRO_TIME,
@@ -53,9 +62,11 @@ import {
   type CameraState,
 } from "./cameraMath";
 import {
+  easeOutCubic,
   exitFocusWorld,
   interiorEntryPose,
   roomFitPose,
+  sampleAdvanceTransition,
   sampleEnterTransition,
   sampleExitTransition,
   snapshotSpritePose,
@@ -105,7 +116,7 @@ export interface PixiStage {
 type StageMode = "field" | "interior" | "collapse" | "boss" | "results";
 
 interface StageTransition {
-  kind: "enter" | "exit";
+  kind: "enter" | "exit" | "advance";
   /** Real seconds elapsed since the phase change (independent of sim speed/pause). */
   elapsed: number;
   /** Snapshot focus point in pane CSS px (igloo dome for enter, top exit mat for exit). */
@@ -165,6 +176,8 @@ const ITEM_TWIN_SEPARATION_X = 1.125;
 const MAX_FIELD_TILES = 4608;
 const TILE_OVERLAP_SCALE = 1.07;
 const WALK_MEMORY = 0.14;
+/** Collapse progress (1 - timer/2.2) at which the intact igloo visibly shatters to wreck. */
+const COLLAPSE_SHATTER_PROGRESS = 0.55;
 const PROJ_TEXTURE: Record<ProjectileKind, string> = {
   snowball: "proj_snowball",
   icicle: "proj_icicle",
@@ -457,6 +470,13 @@ interface SceneObjects {
   iglooRoot: Container | null;
   iglooBaseX: number;
   iglooBaseY: number;
+  /** Intact igloo + door sprites inside iglooRoot (hidden once the igloo shatters). */
+  iglooIntactParts: Sprite[];
+  /** igloo_wreck sprite inside iglooRoot, revealed at the shatter moment. */
+  iglooWreckSprite: Sprite | null;
+  /** Collapse shatter state (wreck swap happens once per collapse). */
+  shatterTriggered: boolean;
+  shatterElapsed: number;
   frameToken: number;
   fireFxTimer: number;
   iglooTimer: number;
@@ -612,6 +632,9 @@ export function createPixiStage(host: HTMLElement): PixiStage {
   let transition: StageTransition | null = null;
   /** Last known interior geometry (kept after interior → collapse clears state.interior). */
   let lastInteriorGeo: InteriorGeometry | null = null;
+  /** World-pixel focus of the collapsing igloo (for the collapse → next-scene advance overlay). */
+  let lastCollapseFocusWorld: { x: number; y: number } | null = null;
+  let snapshotFallbackLogged = false;
 
   const tex = (key: string): Texture => store.get(key);
 
@@ -876,6 +899,10 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       iglooRoot: null,
       iglooBaseX: 0,
       iglooBaseY: 0,
+      iglooIntactParts: [],
+      iglooWreckSprite: null,
+      shatterTriggered: false,
+      shatterElapsed: 0,
       frameToken: 0,
       fireFxTimer: 0,
       iglooTimer: 0,
@@ -945,6 +972,10 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     sc.entryRing = null;
     sc.entryGlow = null;
     sc.iglooRoot = null;
+    sc.iglooIntactParts = [];
+    sc.iglooWreckSprite = null;
+    sc.shatterTriggered = false;
+    sc.shatterElapsed = 0;
     sc.interiorExitGlow = null;
     sc.interiorExitGlowWarm = null;
     sc.interiorEntryGlow = null;
@@ -1169,12 +1200,22 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       door.position.set(0, 2);
       door.scale.set(0.95);
       c.addChild(door);
+      // Wreck sprite (hidden until the collapse shatter): same sprite & anchor as the wreck
+      // rendered from state.wrecks on the next field leg, so the hand-off is spatially exact.
+      const wreck = new Sprite(tex("igloo_wreck"));
+      applyKey(wreck, "igloo_wreck");
+      wreck.visible = false;
+      c.addChild(wreck);
       addStaticProp(sc, c, l.igloo.x, l.igloo.y);
       // Draw the igloo before penguins standing in the door zone so entry stays readable.
       c.zIndex = Math.min(l.igloo.x + l.igloo.y, l.door.x + l.door.y) - 0.05;
       sc.iglooRoot = c;
       sc.iglooBaseX = c.position.x;
       sc.iglooBaseY = c.position.y;
+      sc.iglooIntactParts = [igloo, door];
+      sc.iglooWreckSprite = wreck;
+      sc.shatterTriggered = false;
+      sc.shatterElapsed = 0;
     }
   }
 
@@ -1675,10 +1716,33 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     }
     if (mode === "collapse" && sc.iglooRoot) {
       const k = collapseProgress(state.collapseTimer, COLLAPSE_TIME);
-      const amt = k * k;
-      sc.iglooRoot.rotation = Math.sin(animTime * 46) * 0.02 * amt;
-      sc.iglooRoot.position.x = sc.iglooBaseX + Math.sin(animTime * 63) * 2.0 * amt;
-      sc.iglooRoot.position.y = sc.iglooBaseY + Math.abs(Math.sin(animTime * 38)) * 1.2 * amt;
+      if (!sc.shatterTriggered && k >= COLLAPSE_SHATTER_PROGRESS) {
+        triggerIglooShatter(sc, state);
+      }
+      if (!sc.shatterTriggered) {
+        // Intact igloo wobbles with steadily growing intensity before the break.
+        const wob = clamp(k / COLLAPSE_SHATTER_PROGRESS, 0, 1);
+        sc.iglooRoot.rotation = Math.sin(animTime * 46) * (0.007 + 0.028 * wob);
+        sc.iglooRoot.position.x = sc.iglooBaseX + Math.sin(animTime * 63) * (0.6 + 2.6 * wob);
+        sc.iglooRoot.position.y =
+          sc.iglooBaseY + Math.abs(Math.sin(animTime * 38)) * (0.4 + 1.3 * wob);
+      } else {
+        // Wreck revealed: short cute pop/squash settle, damped wobble.
+        sc.shatterElapsed += dt;
+        const s = clamp(sc.shatterElapsed / 0.24, 0, 1);
+        const settle = easeOutCubic(s);
+        const bounce = Math.sin(Math.PI * clamp(sc.shatterElapsed / 0.28, 0, 1));
+        if (sc.iglooWreckSprite) {
+          sc.iglooWreckSprite.scale.set(
+            0.9 + 0.1 * settle - 0.035 * bounce,
+            0.9 + 0.1 * settle + 0.05 * bounce,
+          );
+        }
+        const fade = 1 - settle;
+        sc.iglooRoot.rotation = Math.sin(animTime * 52) * 0.028 * fade;
+        sc.iglooRoot.position.x = sc.iglooBaseX + Math.sin(animTime * 70) * 2.0 * fade;
+        sc.iglooRoot.position.y = sc.iglooBaseY + Math.abs(Math.sin(animTime * 44)) * 1.1 * fade;
+      }
     }
 
     // Fire embers + occasional smoke.
@@ -1795,6 +1859,99 @@ export function createPixiStage(host: HTMLElement): PixiStage {
         });
       }
     }
+  }
+
+  /** Mid-collapse break: swap the intact igloo + door for the wreck and burst ice/snow. */
+  function triggerIglooShatter(sc: SceneObjects, state: RunState): void {
+    sc.shatterTriggered = true;
+    sc.shatterElapsed = 0;
+    for (const part of sc.iglooIntactParts) part.visible = false;
+    if (sc.iglooWreckSprite) {
+      sc.iglooWreckSprite.visible = true;
+      sc.iglooWreckSprite.scale.set(0.9, 0.9);
+    }
+    if (sc.iglooRoot) {
+      // Match the depth at which the persistent wreck renders on the next field leg.
+      sc.iglooRoot.zIndex = state.layout.igloo.x + state.layout.igloo.y;
+    }
+    const p = groundToScreen(state.layout.igloo.x, state.layout.igloo.y);
+    flash = Math.max(flash, 0.16);
+    flashColor = 0xe6f2ff;
+    shake = Math.max(shake, 0.34);
+    sc.rings.emit({
+      x: p.x,
+      y: p.y - 10,
+      color: SNOW_WHITE,
+      r0: 26,
+      r1: 250,
+      life: 0.6,
+      width: 6,
+      alpha: 0.85,
+      fill: 0.08,
+    });
+    sc.rings.emit({
+      x: p.x,
+      y: p.y - 10,
+      color: 0xbfefff,
+      r0: 10,
+      r1: 170,
+      life: 0.45,
+      width: 4,
+      alpha: 0.8,
+    });
+    sc.particles.emit({
+      x: p.x,
+      y: p.y - 44,
+      count: 30,
+      colors: [SNOW_WHITE, SNOW_BLUE, 0x8ea6dc, ICE, 0xffffff],
+      speedMin: 80,
+      speedMax: 330,
+      angle: -Math.PI / 2,
+      spread: 1.35,
+      lifeMin: 0.45,
+      lifeMax: 0.95,
+      sizeMin: 0.45,
+      sizeMax: 1.0,
+      gravity: 420,
+      spin: 8,
+      texture: "shard",
+    });
+    sc.particles.emit({
+      x: p.x,
+      y: p.y - 40,
+      count: 20,
+      colors: [SNOW_WHITE, 0xffffff, SNOW_BLUE],
+      speedMin: 50,
+      speedMax: 230,
+      angle: 0,
+      spread: Math.PI,
+      lifeMin: 0.45,
+      lifeMax: 0.95,
+      sizeMin: 0.6,
+      sizeMax: 1.35,
+      drag: 1.2,
+      texture: "dot",
+      alpha: 0.55,
+      grow: 1.5,
+    });
+    sc.particles.emit({
+      x: p.x,
+      y: p.y - 50,
+      count: 10,
+      colors: [0xffffff, 0xbfefff, GOLD],
+      speedMin: 70,
+      speedMax: 220,
+      angle: 0,
+      spread: Math.PI,
+      lifeMin: 0.4,
+      lifeMax: 0.8,
+      sizeMin: 0.4,
+      sizeMax: 0.8,
+      drag: 1.4,
+      texture: "star",
+      spin: 5,
+      alpha: 0.9,
+    });
   }
 
   function collapseAmbient(sc: SceneObjects, state: RunState, dt: number, progress: number): void {
@@ -4506,25 +4663,43 @@ export function createPixiStage(host: HTMLElement): PixiStage {
   function captureStageSnapshot(): Texture | null {
     const application = app;
     if (!application) return null;
+    const w = Math.max(1, Math.round(paneW));
+    const h = Math.max(1, Math.round(paneH));
+    // 1) Preferred: GPU-only render-to-texture (no canvas readback / readPixels).
+    try {
+      const rt = RenderTexture.create({
+        width: w,
+        height: h,
+        resolution: 1,
+        antialias: false,
+      });
+      application.renderer.render({ container: application.stage, target: rt, clear: true });
+      rt.source.scaleMode = "linear";
+      return rt;
+    } catch (err) {
+      if (!snapshotFallbackLogged) {
+        snapshotFallbackLogged = true;
+        console.warn("[render] GPU snapshot failed, falling back to extract", err);
+      }
+    }
+    // 2) Fallback: legacy canvas extraction (slower; may use readback).
     try {
       const extract = application.renderer.extract as unknown as {
         canvas?: (target: unknown) => HTMLCanvasElement | null;
       };
       if (!extract || typeof extract.canvas !== "function") return null;
-      // Extract exactly the visible pane (stage bounds can be much larger than the viewport
-      // because world-space layers extend beyond the camera).
-      const frame = new Rectangle(0, 0, Math.max(1, paneW), Math.max(1, paneH));
+      const frame = new Rectangle(0, 0, w, h);
       let src = extract.canvas({ target: application.stage, frame, resolution: 1 });
       if (!src || !(src.width > 0) || !(src.height > 0)) {
         src = extract.canvas(application.stage);
       }
       if (!src) return null;
-      const w = Math.max(0, Math.floor(src.width));
-      const h = Math.max(0, Math.floor(src.height));
-      if (!(w > 0 && h > 0)) return null;
+      const sw = Math.max(0, Math.floor(src.width));
+      const sh = Math.max(0, Math.floor(src.height));
+      if (!(sw > 0 && sh > 0)) return null;
       const copy = document.createElement("canvas");
-      copy.width = w;
-      copy.height = h;
+      copy.width = sw;
+      copy.height = sh;
       const ctx = copy.getContext("2d");
       if (!ctx) return null;
       ctx.drawImage(src, 0, 0);
@@ -4532,7 +4707,10 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       texture.source.scaleMode = "linear";
       return texture;
     } catch (err) {
-      console.warn("[render] stage snapshot failed; using bloom-only igloo transition", err);
+      if (!snapshotFallbackLogged) {
+        snapshotFallbackLogged = true;
+        console.warn("[render] stage snapshot failed; using bloom-only transition", err);
+      }
       return null;
     }
   }
@@ -4737,6 +4915,80 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     return sample.exteriorZoom;
   }
 
+  /**
+   * collapse → next field leg / boss arena: snapshot the last collapse frame (already taken
+   * by the caller) and crossfade it over the new scene while its camera settles from a slight
+   * push-in back to its normal pose.
+   */
+  function beginAdvanceTransition(
+    sc: SceneObjects,
+    prevCam: CameraState | null,
+    paneWpx: number,
+    paneHpx: number,
+  ): void {
+    endTransition(sc);
+    let fx = paneWpx * 0.5;
+    let fy = paneHpx * 0.52;
+    if (prevCam && lastCollapseFocusWorld) {
+      const s = worldToScreen(
+        lastCollapseFocusWorld.x,
+        lastCollapseFocusWorld.y,
+        prevCam,
+        paneWpx,
+        paneHpx,
+      );
+      if (Number.isFinite(s.x) && Number.isFinite(s.y)) {
+        fx = clamp(s.x, 24, paneWpx - 24);
+        fy = clamp(s.y, 24, paneHpx - 24);
+      }
+    }
+    const snapshot = captureStageSnapshot();
+    const geo: InteriorGeometry = lastInteriorGeo ?? {
+      width: 16,
+      height: 11,
+      entry: { x: 11.8, y: 9.3, radius: 1.6 },
+      exit: { x: 1.5, y: 2.0, w: 2.4, h: 1.4 },
+    };
+    transition = { kind: "advance", elapsed: 0, focusX: fx, focusY: fy, geo, hasSnapshot: false };
+    sc.snapTexture = snapshot;
+    if (snapshot) {
+      sc.snapSprite.texture = snapshot;
+      transition.hasSnapshot = true;
+    }
+  }
+
+  /** Advances/renders the collapse → next-scene overlay; returns the new-scene zoom settle. */
+  function updateAdvanceOverlay(sc: SceneObjects, tt: StageTransition): number {
+    const sample = sampleAdvanceTransition(tt.elapsed);
+    sc.transitionLayer.visible = true;
+    sc.snapSprite.visible = tt.hasSnapshot && sample.snapshotAlpha > 0.01;
+    if (sc.snapSprite.visible) {
+      applySnapshotSprite(sc, tt, sample.snapshotScale, sample.snapshotTowardCenter);
+      sc.snapSprite.alpha = sample.snapshotAlpha;
+    }
+    const cx = paneW / 2;
+    const cy = paneH / 2;
+    const fx = lerp(tt.focusX, cx, sample.snapshotTowardCenter);
+    const fy = lerp(tt.focusY, cy, sample.snapshotTowardCenter);
+    sc.washSprite.visible = sample.washAlpha > 0.004;
+    if (sc.washSprite.visible) {
+      sc.washSprite.position.set(cx, cy);
+      sc.washSprite.scale.set((paneW / 4) * 1.03, (paneH / 4) * 1.03);
+      sc.washSprite.tint = 0xe6f1ff;
+      sc.washSprite.alpha = clamp(sample.washAlpha, 0, 0.25);
+    }
+    sc.bloomSprite.visible = sample.bloomAlpha > 0.004;
+    if (sc.bloomSprite.visible) {
+      sc.bloomSprite.position.set(cx, cy);
+      sc.bloomSprite.scale.set((paneW / 128) * 1.6, (paneH / 128) * 1.4);
+      sc.bloomSprite.tint = 0xdff3ff;
+      sc.bloomSprite.alpha = clamp(sample.bloomAlpha, 0, 0.32);
+    }
+    applyGlitter(sc, sample.glitter * 0.85, fx, fy, false);
+    if (sample.done) endTransition(sc);
+    return sample.exteriorZoom;
+  }
+
   // -------------------------------------------------------------------------
   // Frame
   // -------------------------------------------------------------------------
@@ -4783,6 +5035,7 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       approachBias = 0;
       endTransition(sc);
       lastInteriorGeo = null;
+      lastCollapseFocusWorld = null;
     }
     lastStateTime = state.time;
 
@@ -4814,6 +5067,9 @@ export function createPixiStage(host: HTMLElement): PixiStage {
         beginEnterTransition(sc, state, cameraState);
       } else if (state.phase === "collapse" && prevMode === "interior") {
         beginExitTransition(sc, cameraState);
+      } else if ((state.phase === "field" || state.phase === "boss") && prevPhase === "collapse") {
+        // collapse → next field leg / boss arena: crossfade from the last collapse frame.
+        beginAdvanceTransition(sc, cameraState, paneW, paneH);
       } else {
         endTransition(sc);
       }
@@ -4828,6 +5084,10 @@ export function createPixiStage(host: HTMLElement): PixiStage {
         exit: { ...state.interior.exit },
       };
     }
+    if (mode === "collapse") {
+      const ig = groundToScreen(state.layout.igloo.x, state.layout.igloo.y);
+      lastCollapseFocusWorld = { x: ig.x, y: ig.y - 34 };
+    }
 
     // Camera: snap on ordinary phase changes; the enter transition owns the interior camera
     // (entry-zoom → room fit) while the exit transition overlays a snapshot on the exterior.
@@ -4836,25 +5096,29 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       lastPhase = state.phase;
     }
     const desired = desiredCamera(state, frame.localIds, paneW, paneH);
-    let exitZoomFactor = 1;
+    let sceneZoomFactor = 1;
     if (transition) {
       transition.elapsed += dt;
       if (transition.kind === "enter") {
         // Sets cameraState each frame; on completion cameraState is already the room fit pose.
         showEnterOverlay(sc, transition);
+      } else if (transition.kind === "exit") {
+        sceneZoomFactor = updateExitOverlay(sc, transition);
+        cameraState = smoothCamera(cameraState, desired, dt);
       } else {
-        exitZoomFactor = updateExitOverlay(sc, transition);
+        // collapse → field / boss: new scene camera settles from a slight push-in.
+        sceneZoomFactor = updateAdvanceOverlay(sc, transition);
         cameraState = smoothCamera(cameraState, desired, dt);
       }
     } else {
       cameraState = smoothCamera(cameraState, desired, dt);
     }
     const baseCam: CameraPose = cameraState ?? desired;
-    // While the exit crossfade reveals the collapse, the exterior camera eases from a slight
-    // push-in (×1.14) back to its exact normal pose (factor 1 at completion → no snap).
+    // Under the exit / advance crossfade the newly revealed scene's camera eases from a
+    // slight push-in back to its exact normal pose (factor 1 at completion → no snap).
     const cam: CameraPose =
-      exitZoomFactor !== 1
-        ? { x: baseCam.x, y: baseCam.y, zoom: baseCam.zoom * exitZoomFactor }
+      sceneZoomFactor !== 1
+        ? { x: baseCam.x, y: baseCam.y, zoom: baseCam.zoom * sceneZoomFactor }
         : baseCam;
 
     // Weather inputs. On field legs the wind blows from the igloo toward the local players

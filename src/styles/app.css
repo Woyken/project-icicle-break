@@ -2294,7 +2294,10 @@ kbd {
   overflow: hidden;
   background: #060a1c;
   border: 2px solid #060a1c;
-  border-radius: 4px;
+  /* Square corners on purpose: the rounded clip + clipped gradient children
+     forced a ~90 ms first-use GPU raster path on the boss reveal frame; the
+     chunky square bar matches the pixel kit and rasterizes instantly. */
+  border-radius: 0;
   box-shadow:
     0 0 0 2px rgba(142, 166, 220, 0.32),
     inset 0 2px 0 rgba(0, 0, 0, 0.6);
@@ -2333,6 +2336,34 @@ kbd {
     inset 0 2px 0 rgba(255, 255, 255, 0.08);
 }
 
+/* Hidden warm-up twin of the boss HP bar (leg-3 collapse + boss intro).
+   Same geometry as the live `.boss-bar` so its styles, fonts, layout and paint
+   are resolved before the real bar mounts on the first boss frame. It sits
+   outside `.hud-layer`, has no testid / ARIA roles, ignores pointers and is
+   visually hidden; animations/transitions are disabled so it costs nothing
+   per frame after the warm-up. */
+.boss-prewarm {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  visibility: hidden;
+  opacity: 0;
+}
+
+.boss-prewarm .boss-bar {
+  animation: none !important;
+}
+
+.boss-prewarm .boss-fill {
+  transition: none !important;
+}
+
+.boss-prewarm .boss-intro-line {
+  animation: none !important;
+}
+
 /* Boss intro: small inline line under the HP track so Big Frost himself stays visible. */
 .boss-intro-line {
   margin: 6px 0 0;
@@ -2345,7 +2376,16 @@ kbd {
   text-transform: uppercase;
   color: #dcc8ff;
   text-shadow: 0 2px 0 var(--ink);
-  animation: pick-pulse 0.9s steps(2, end) infinite;
+  /* Opacity pulse instead of the shared filter:brightness() pulse: an animated
+     filter on this first-paint line cost ~58 ms of GPU raster setup when Big
+     Frost appeared; the opacity pulse is free. */
+  animation: boss-intro-pulse 0.9s steps(2, end) infinite;
+}
+
+@keyframes boss-intro-pulse {
+  50% {
+    opacity: 0.68;
+  }
 }
 
 /* ---------------------------------------------------------------- modals */

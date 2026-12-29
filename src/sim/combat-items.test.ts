@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { BASE_MOVE_SPEED } from "./constants";
 import {
   activeSets,
   basicInterval,
@@ -179,8 +180,8 @@ describe("the 18 equipment items", () => {
     it("Ice Skates: movement speed × 1.15 (and × 0.6 while carrying)", () => {
       const stats = computeStats(only("ice_skates"));
       expect(stats.moveMult).toBeCloseTo(1.15, 10);
-      expect(getMoveSpeed(stats, false)).toBeCloseTo(2.6 * 1.15, 10);
-      expect(getMoveSpeed(stats, true)).toBeCloseTo(2.6 * 1.15 * 0.6, 10);
+      expect(getMoveSpeed(stats, false)).toBeCloseTo(BASE_MOVE_SPEED * 1.15, 10);
+      expect(getMoveSpeed(stats, true)).toBeCloseTo(BASE_MOVE_SPEED * 1.15 * 0.6, 10);
     });
   });
 
@@ -264,8 +265,8 @@ describe("the 18 equipment items", () => {
     it("Springy Snowshoes: movement speed × 1.10 (and × 0.6 while carrying)", () => {
       const stats = computeStats(only("springy_snowshoes"));
       expect(stats.moveMult).toBeCloseTo(1.1, 10);
-      expect(getMoveSpeed(stats, false)).toBeCloseTo(2.6 * 1.1, 10);
-      expect(getMoveSpeed(stats, true)).toBeCloseTo(2.6 * 1.1 * 0.6, 10);
+      expect(getMoveSpeed(stats, false)).toBeCloseTo(BASE_MOVE_SPEED * 1.1, 10);
+      expect(getMoveSpeed(stats, true)).toBeCloseTo(BASE_MOVE_SPEED * 1.1 * 0.6, 10);
     });
   });
 });

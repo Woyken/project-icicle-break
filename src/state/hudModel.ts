@@ -375,6 +375,12 @@ export interface HudSnapshot {
   boss: BossBarModel | null;
   /** Leg-start wind tutorial (null = hidden / not mounted). */
   windTutorial: WindTutorialModel | null;
+  /**
+   * True while a hidden twin of the boss HP bar should be mounted off-HUD to warm
+   * up its styles/fonts/layout before Big Frost arrives: the leg-3 collapse that
+   * leads to the boss, plus the 1.5 s boss intro. Never affects visible HUD state.
+   */
+  prewarmBoss: boolean;
 }
 
 export const EMPTY_HUD: HudSnapshot = {
@@ -385,6 +391,7 @@ export const EMPTY_HUD: HudSnapshot = {
   banner: null,
   boss: null,
   windTutorial: null,
+  prewarmBoss: false,
 };
 
 export interface HudInput {
@@ -550,6 +557,14 @@ export function buildHudSnapshot(input: HudInput): HudSnapshot {
   const banner = buildTransitionBanner(state, input.allInUntil);
   // Field-only onboarding card: never while paused or outside the opening seconds of a leg.
   const windTutorial = input.paused === true ? null : buildWindTutorial(state, localIds);
+  // Prewarm hidden twin of the boss HP bar: only on the collapse that leads to the boss
+  // (collapseNext === "boss") and while the 1.5 s boss intro plays, so mounting the real
+  // bar on the boss's first frame does no first-time style/layout/font/paint work.
+  const collapseLeadsToBoss =
+    state.phase === "collapse" &&
+    (state.collapseNext === "boss" || (state.collapseNext === null && state.leg >= 3));
+  const bossIntroShowing = state.phase === "boss" && state.boss?.state === "intro";
+  const prewarmBoss = collapseLeadsToBoss || bossIntroShowing;
   if (!inPlay) {
     // Collapse keeps only the single transition banner; results keep nothing.
     return {
@@ -560,6 +575,7 @@ export function buildHudSnapshot(input: HudInput): HudSnapshot {
       banner,
       boss: null,
       windTutorial: null,
+      prewarmBoss,
     };
   }
   const touch = input.touch === true;
@@ -575,6 +591,7 @@ export function buildHudSnapshot(input: HudInput): HudSnapshot {
     banner,
     boss: buildBossBar(state),
     windTutorial,
+    prewarmBoss,
   };
 }
 

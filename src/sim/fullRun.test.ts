@@ -47,10 +47,10 @@ const DT = STEP_DT;
 const SMOKE_SEED = 20261229;
 /**
  * Seed for the legitimate, no-mutation full solo run (see header).
- * Measured result with LegitBot: 4857 ticks / 161.90 s sim, 23 kills, 3 igloos, victory
- * (equipped Snowflake Charm + Hot Skillet, so the melee boss-at-fire path is exercised too).
+ * Measured result with LegitBot at BASE_MOVE_SPEED = 3.5: 3773 ticks / 125.77 s sim,
+ * 16 kills, 3 igloos, victory; boss fight covers charge/slam/summon and both roars.
  */
-const LEGIT_SEED = 20261229;
+const LEGIT_SEED = 20261230;
 
 /**
  * Exhaustive event-type registry: `satisfies Record<SimEventType, true>` makes this fail

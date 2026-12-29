@@ -1,5 +1,6 @@
 import { onSettled } from "solid-js";
 import { session } from "../state/session";
+import BossPrewarm from "./BossPrewarm";
 import Hud from "./Hud";
 import PauseModal from "./PauseModal";
 import ResultsOverlay from "./ResultsOverlay";
@@ -29,6 +30,8 @@ export default function GameScreen() {
       />
       <div class="game-overlays">
         <Hud />
+        {/* Hidden off-HUD warm-up twin of the boss HP bar (leg-3 collapse + boss intro). */}
+        <BossPrewarm />
         <TouchControls />
         <PauseModal />
         <ResultsOverlay />

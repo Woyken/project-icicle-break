@@ -22,7 +22,7 @@ export const TOTAL_LEGS = FIELD_LEGS + 1;
 // ---------------------------------------------------------------------------
 
 export const PENGUIN_RADIUS = 0.45;
-export const BASE_MOVE_SPEED = 2.6;
+export const BASE_MOVE_SPEED = 3.5;
 export const CARRY_SPEED_MULT = 0.6;
 
 export const BASE_DRAIN = 1.6;

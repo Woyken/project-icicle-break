@@ -862,3 +862,90 @@ describe("leg-start wind tutorial (the wind is the compass)", () => {
     expect(t2.secondsLeft).toBeCloseTo(3.5, 6);
   });
 });
+
+describe("boss HP bar prewarm (hidden warm-up twin)", () => {
+  function fieldRun(): RunState {
+    const state = createRun({ seed: 13, players: [{ name: "Pip", colorIndex: 0 }] });
+    state.phase = "field";
+    state.leg = 3;
+    state.legTime = 0;
+    state.layout.igloo = { x: 0, y: 0 };
+    // Put the penguin far from the igloo so the wind tutorial doesn't matter here.
+    state.penguins[0]!.x = 40;
+    state.penguins[0]!.y = 40;
+    return state;
+  }
+  const snap = (state: RunState) => buildHudSnapshot({ state, localIds: [1], ...TRIGGER });
+
+  it("is off everywhere before the leg-3 collapse (field, interior, ordinary collapses, results)", () => {
+    const state = fieldRun();
+    expect(snap(state).prewarmBoss).toBe(false);
+    expect(EMPTY_HUD.prewarmBoss).toBe(false);
+
+    state.phase = "igloo_interior";
+    state.interior = createInterior([1]);
+    expect(snap(state).prewarmBoss).toBe(false);
+
+    // Collapse after leg 1 or leg 2 → next field: no boss bar warm-up.
+    state.phase = "collapse";
+    state.interior = null;
+    state.leg = 2;
+    state.collapseNext = "field";
+    expect(snap(state).prewarmBoss).toBe(false);
+    state.leg = 3;
+    state.collapseNext = "field"; // defensive: only "boss" counts
+    expect(snap(state).prewarmBoss).toBe(false);
+
+    state.phase = "results";
+    state.collapseNext = null;
+    state.result = { victory: true, runTime: 90, igloosReached: 3, kills: 20 };
+    expect(snap(state).prewarmBoss).toBe(false);
+  });
+
+  it("turns on for the collapse that leads to the boss and stays on through the boss intro only", () => {
+    const state = fieldRun();
+    state.phase = "collapse";
+    state.leg = 3;
+    state.collapseNext = "boss";
+    state.collapseTimer = 2.2;
+    const collapsing = snap(state);
+    expect(collapsing.prewarmBoss).toBe(true);
+    // Purely a warm-up flag: no visible boss bar / banner is exposed yet.
+    expect(collapsing.boss).toBeNull();
+    expect(collapsing.banner?.tone).toBe("collapse");
+
+    state.phase = "boss";
+    state.collapseNext = null;
+    state.boss = createBoss({ x: 0, y: 0 }, createRng(17));
+    expect(state.boss.state).toBe("intro");
+    const intro = snap(state);
+    expect(intro.prewarmBoss).toBe(true);
+    expect(intro.boss?.intro).toBe(true);
+    expect(intro.banner).toBeNull();
+
+    // Intro over → the hidden twin is released; it is never on during the fight.
+    state.boss.state = "idle";
+    expect(snap(state).prewarmBoss).toBe(false);
+    state.boss.state = "roar";
+    expect(snap(state).prewarmBoss).toBe(false);
+    state.boss.state = "chargeTelegraph";
+    expect(snap(state).prewarmBoss).toBe(false);
+    state.boss.state = "dead";
+    expect(snap(state).prewarmBoss).toBe(false);
+
+    // Results never prewarm.
+    state.phase = "results";
+    state.result = { victory: true, runTime: 120, igloosReached: 3, kills: 30 };
+    expect(snap(state).prewarmBoss).toBe(false);
+  });
+
+  it("falls back to leg >= 3 if a collapse-to-boss is ever missing collapseNext", () => {
+    const state = fieldRun();
+    state.phase = "collapse";
+    state.leg = 3;
+    state.collapseNext = null;
+    expect(snap(state).prewarmBoss).toBe(true);
+    state.leg = 2;
+    expect(snap(state).prewarmBoss).toBe(false);
+  });
+});

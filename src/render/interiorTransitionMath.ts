@@ -211,6 +211,71 @@ export function sampleExitTransition(elapsed: number): ExitSample {
   };
 }
 
+/**
+ * Advance timeline (~0.72 s): collapse → next field leg / boss arena. The departing collapse
+ * frame holds briefly with a gentle continued drift/zoom toward the pane centre and a soft
+ * snow-gust crossfade (very light tint, no white flash); underneath, the new scene's camera
+ * settles from a slight push-in (×1.10) back to its exact normal pose.
+ */
+export const ADVANCE_DURATION = 0.72;
+export const ADVANCE_HOLD_END = 0.18;
+export const ADVANCE_FADE_DURATION = 0.42;
+export const ADVANCE_ZOOM_DURATION = 0.54;
+export const ADVANCE_ZOOM_END = 1.04;
+export const ADVANCE_CENTER_BIAS = 0.16;
+export const ADVANCE_WASH_MAX = 0.24;
+export const ADVANCE_BLOOM_MAX = 0.3;
+export const ADVANCE_BLOOM_HALF_WINDOW = 0.28;
+export const ADVANCE_GLITTER_HALF_WINDOW = 0.22;
+export const ADVANCE_EXTERIOR_ZOOM_START = 1.1;
+export const ADVANCE_EXTERIOR_SETTLE_START = 0.08;
+
+export interface AdvanceSample {
+  snapshotAlpha: number;
+  snapshotScale: number;
+  snapshotTowardCenter: number;
+  /** Subtle soft tint during the gust crossfade (≤ 0.24). */
+  washAlpha: number;
+  /** Soft icy glow pulse centred on the pane (≤ 0.30). */
+  bloomAlpha: number;
+  glitter: number;
+  /** 0 → 1 ease of the new scene's camera settling from its slight push-in. */
+  exteriorSettle: number;
+  /** Multiplier applied to the new scene's camera zoom (1.10 → 1.0, exactly 1 at done). */
+  exteriorZoom: number;
+  done: boolean;
+}
+
+export function sampleAdvanceTransition(elapsed: number): AdvanceSample {
+  const raw = Math.max(0, elapsed);
+  const t = clamp(raw, 0, ADVANCE_DURATION);
+  // Gentle continued drift/zoom of the departing frame (starts at exactly 1.0 / 0 bias at t=0).
+  const drift = easeInOutCubic(clamp(t / ADVANCE_ZOOM_DURATION, 0, 1));
+  // Fully opaque hold, then an eased crossfade finishing at 0.60 s (before done at 0.72 s).
+  const fade = easeInOutCubic(clamp((t - ADVANCE_HOLD_END) / ADVANCE_FADE_DURATION, 0, 1));
+  const mid = 0.36;
+  const sinceMid = Math.abs(t - mid);
+  const settle = easeInOutCubic(
+    clamp(
+      (t - ADVANCE_EXTERIOR_SETTLE_START) / (ADVANCE_DURATION - ADVANCE_EXTERIOR_SETTLE_START),
+      0,
+      1,
+    ),
+  );
+  return {
+    snapshotAlpha: 1 - fade,
+    snapshotScale: 1 + (ADVANCE_ZOOM_END - 1) * drift,
+    snapshotTowardCenter: ADVANCE_CENTER_BIAS * drift,
+    washAlpha: ADVANCE_WASH_MAX * clamp(1 - sinceMid / (ADVANCE_DURATION - mid), 0, 1),
+    bloomAlpha:
+      ADVANCE_BLOOM_MAX * Math.pow(clamp(1 - sinceMid / ADVANCE_BLOOM_HALF_WINDOW, 0, 1), 1.6),
+    glitter: clamp(1 - sinceMid / ADVANCE_GLITTER_HALF_WINDOW, 0, 1),
+    exteriorSettle: settle,
+    exteriorZoom: 1 + (ADVANCE_EXTERIOR_ZOOM_START - 1) * (1 - settle),
+    done: raw >= ADVANCE_DURATION,
+  };
+}
+
 export interface SnapshotSpritePose {
   x: number;
   y: number;
