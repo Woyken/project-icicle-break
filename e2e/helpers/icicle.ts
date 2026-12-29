@@ -135,6 +135,17 @@ export async function playToLobby(page: Page, name?: string): Promise<void> {
   }
   await page.getByTestId("play-button").click();
   await expect(page.locator('[data-screen="lobby"]')).toBeVisible();
+  // The click-to-join lobby starts empty: seat P1 on the highlighted default control
+  // (WASD on desktop, Touch on touch-first devices).
+  if ((await page.getByTestId("party-empty").count()) > 0) {
+    await page.locator('[data-testid="join-panel"] .join-slot.is-default').first().click();
+    await expect(page.locator(".party-card").first()).toBeVisible();
+  }
+}
+
+/** Clicks a free join tile for a specific control ("wasd", "arrows", "pad0"…, "touch"). */
+export async function joinControl(page: Page, control: string): Promise<void> {
+  await page.getByTestId(`join-control-${control}`).click();
 }
 
 /** Clicks "Start run" in the lobby and waits for the game screen + canvas. */

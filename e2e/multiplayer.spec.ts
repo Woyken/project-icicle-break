@@ -281,13 +281,15 @@ test.describe("online multiplayer (host + guest over local relay)", () => {
     // --- Local party sync: guest adds a local penguin → host sees 3 total.
     const totalExpr = (n: number): string =>
       `ui.lobbyDevices.reduce((sum, d) => sum + d.penguins.length, 0) === ${n}`;
-    await guestPage.getByTestId("add-local-penguin").click();
+    // (Join tiles are per-control on each device: both devices seat P1 on WASD, so
+    // the next free seat is Arrows on either side.)
+    await guestPage.getByTestId("join-control-arrows").click();
     await waitForUi(page, totalExpr(3), null, SYNC_TIMEOUT);
     await expect(page.locator(".party-panel .chip")).toHaveText("3 / 6 penguins");
     await expect(page.getByTestId("remote-penguin-name")).toHaveText(["Nova", "Pebble"]);
     await expect(guestPage.locator(".party-panel .chip")).toHaveText("3 / 6 penguins");
     // Host adds a local penguin → guest sees 4 total and both remote names.
-    await page.getByTestId("add-local-penguin").click();
+    await page.getByTestId("join-control-arrows").click();
     await waitForUi(guestPage, totalExpr(4), null, SYNC_TIMEOUT);
     await expect(guestPage.locator(".party-panel .chip")).toHaveText("4 / 6 penguins");
     await expect(guestPage.getByTestId("remote-penguin-name")).toHaveText(["Aurora", "Pebble"]);
@@ -542,9 +544,9 @@ test.describe("online multiplayer (host + guest over local relay)", () => {
     const guestPage = guest.page;
     const roomCode = (await page.getByTestId("room-code").innerText()).trim();
 
-    // Host adds 4 local penguins: host 5 + guest 1 = 6 total (room full).
-    for (let i = 0; i < 4; i++) {
-      await page.getByTestId("add-local-penguin").click();
+    // Host adds 4 local penguins via free control seats: host 5 + guest 1 = 6 total (room full).
+    for (const control of ["arrows", "pad0", "pad1", "pad2"]) {
+      await page.getByTestId(`join-control-${control}`).click();
     }
     await expect(page.locator(".party-panel .chip")).toHaveText("6 / 6 penguins");
     await waitForUi(
@@ -554,8 +556,9 @@ test.describe("online multiplayer (host + guest over local relay)", () => {
       SYNC_TIMEOUT,
     );
     await expect(guestPage.locator(".party-panel .chip")).toHaveText("6 / 6 penguins");
-    await expect(page.getByTestId("add-local-penguin")).toBeDisabled();
-    await expect(guestPage.getByTestId("add-local-penguin")).toBeDisabled();
+    // Host's last free tile (pad3) and guest's free tile (arrows) are both disabled at the cap.
+    await expect(page.getByTestId("join-control-pad3")).toBeDisabled();
+    await expect(guestPage.getByTestId("join-control-arrows")).toBeDisabled();
     await expect(page.locator("#add-penguin-note")).toContainText(
       "Party full — six penguins is the room limit!",
     );

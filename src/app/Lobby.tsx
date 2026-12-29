@@ -1,17 +1,29 @@
-import { For, Show, createMemo, onSettled } from "solid-js";
+import { For, Show, createMemo, createSignal, onSettled } from "solid-js";
 import {
-  addLocalPenguin,
   commitPartyMemberName,
+  controlOwner,
   defaultMemberName,
+  gamepadControls,
+  isControlTaken,
+  joinWithControl,
   MAX_PARTY,
   party,
+  preferredLocalControl,
   removeLocalPenguin,
   renamePartyMember,
   setScreen,
   type PartyMember,
 } from "../state/appState";
+import {
+  controlLabel,
+  GAMEPAD_SEAT_COUNT,
+  KEYBOARD_CONTROLS,
+  padControl,
+  parsePadControl,
+  type ControlId,
+} from "../input/mapping";
 import { playUiSfx } from "../state/audioBridge";
-import { controlHintFor, NAME_MAX_LENGTH, playerTag } from "../state/format";
+import { NAME_MAX_LENGTH, playerTag } from "../state/format";
 import { colorHex } from "../state/hudModel";
 import { touchMode } from "../state/inputMode";
 import {
@@ -31,6 +43,7 @@ import {
 } from "../state/netState";
 import { session } from "../state/session";
 import AuroraBackdrop from "./AuroraBackdrop";
+import { ControlBadge, ControlGlyph } from "./ControlVisual";
 import RoomSharePanel from "./RoomSharePanel";
 import Sprite from "./Sprite";
 
@@ -39,6 +52,8 @@ interface PartyCardProps {
   index: number;
   /** Ready-vote checkmark for this penguin (online lobby). */
   ready?: boolean;
+  /** Whether the remove button is offered (online keeps at least one local penguin). */
+  canRemove?: boolean;
   /** Net-mode hooks (local lobby omits them and keeps the original behaviour). */
   onRename?: (index: number, value: string) => void;
   onCommit?: (index: number) => void;
@@ -61,13 +76,13 @@ function PartyCard(props: PartyCardProps) {
       props.onRemove(props.index);
       return;
     }
-    removeLocalPenguin(props.index);
-    playUiSfx("ui_move");
+    if (removeLocalPenguin(props.index)) playUiSfx("ui_move");
   };
   return (
     <li
       class="party-card"
       data-testid="player-card"
+      data-control={props.member.control}
       style={{ "--accent": colorHex(props.member.colorIndex) }}
     >
       <div class="party-portrait" aria-hidden="true">
@@ -98,15 +113,19 @@ function PartyCard(props: PartyCardProps) {
           onInput={(event) => handleRename(event.currentTarget.value)}
           onBlur={handleCommit}
         />
-        <p class="party-controls">{controlHintFor(props.index, touchMode())}</p>
+        <ControlBadge
+          control={props.member.control}
+          class="party-controls"
+          testId={`party-control-${props.index}`}
+        />
       </div>
-      <Show when={props.index > 0}>
+      <Show when={props.canRemove !== false}>
         <button
           type="button"
           class="btn btn-icon btn-remove"
           data-testid={`remove-penguin-${props.index}`}
           aria-label={`Remove ${displayName()} from the party`}
-          title="Remove penguin"
+          title="Remove penguin (frees its control)"
           onClick={handleRemove}
         >
           <span aria-hidden="true">✕</span>
@@ -116,47 +135,55 @@ function PartyCard(props: PartyCardProps) {
   );
 }
 
-function ControlsPanel(props: { partyLength: number }) {
+function ControlsPanel() {
   return (
     <section class="pixel-panel controls-panel" aria-labelledby="controls-title">
-      <h2 id="controls-title" class="panel-title">
-        Controls
-      </h2>
+      <header class="controls-head">
+        <h2 id="controls-title" class="panel-title">
+          Controls
+        </h2>
+        <span class="controls-tag">click a control to join in</span>
+      </header>
       <ul class="controls-list">
-        <li>
-          <span class="control-who">P1</span>
-          <span>
-            <kbd>W</kbd>
-            <kbd>A</kbd>
-            <kbd>S</kbd>
-            <kbd>D</kbd> move · <kbd>E</kbd> / <kbd>Space</kbd> interact
+        <li data-testid="control-row-wasd">
+          <span class="control-who">WASD</span>
+          <span class="controls-glyph">
+            <ControlGlyph control="wasd" />
+          </span>
+          <span class="controls-copy">
+            Move · <kbd>E</kbd> / <kbd>Space</kbd> interact
           </span>
         </li>
-        <Show when={props.partyLength === 1}>
-          <li data-testid="control-row-solo">
-            <span class="control-who">Solo</span>
-            <span>
-              Arrow keys also move P1 · <kbd>Enter</kbd> interacts
-            </span>
-          </li>
-        </Show>
-        <li>
-          <span class="control-who">P2</span>
-          <span>
-            Arrow keys move · <kbd>Enter</kbd> interacts
+        <li data-testid="control-row-arrows">
+          <span class="control-who">Arrows</span>
+          <span class="controls-glyph">
+            <ControlGlyph control="arrows" />
+          </span>
+          <span class="controls-copy">
+            Move · <kbd>Enter</kbd> interacts
           </span>
         </li>
-        <li>
-          <span class="control-who">P3+</span>
-          <span>
-            Gamepad stick / D-pad moves · <kbd>A</kbd> interacts
+        <li data-testid="control-row-pad">
+          <span class="control-who">Pad</span>
+          <span class="controls-glyph">
+            <ControlGlyph control="pad0" />
+          </span>
+          <span class="controls-copy">
+            Gamepads 1–4 · stick / D-pad move · <kbd>A</kbd> interacts
           </span>
         </li>
-        <li>
+        <li data-testid="control-row-touch">
           <span class="control-who">Touch</span>
-          <span>Left stick + USE button (play in landscape)</span>
+          <span class="controls-glyph">
+            <ControlGlyph control="touch" />
+          </span>
+          <span class="controls-copy">Left stick + USE button (play in landscape)</span>
         </li>
       </ul>
+      <p class="controls-note">
+        Any control can be P1 — join order only decides your tag. Solo penguins also accept both
+        keyboard clusters and touch as a fallback.
+      </p>
     </section>
   );
 }
@@ -190,13 +217,98 @@ function LaunchSteps() {
 }
 
 // ---------------------------------------------------------------------------
-// Local lobby body (single-device flow — DOM kept identical for existing E2E)
+// Click-to-join control seats
+// ---------------------------------------------------------------------------
+
+interface JoinUi {
+  canAdd: boolean;
+  connectedPads: ReadonlySet<number>;
+  onJoin: (control: ControlId) => void;
+}
+
+function JoinPanel(props: { ui: JoinUi; note: string }) {
+  const slots = createMemo<ControlId[]>(() => {
+    const base: ControlId[] = [...KEYBOARD_CONTROLS, ...gamepadControls()];
+    // Touch-first devices lead with the touch seat so it is visible without scrolling.
+    return touchMode() ? ["touch", ...base] : base;
+  });
+  const preferred = createMemo(() => preferredLocalControl());
+  const statusFor = (control: ControlId): string => {
+    const owner = controlOwner(control);
+    if (owner) return `P${owner.index + 1} · ${owner.name}`;
+    const pad = parsePadControl(control);
+    if (pad !== null && !props.ui.connectedPads.has(pad)) return "Press A or click";
+    return "＋ Join";
+  };
+  return (
+    <div class="join-panel" data-testid="join-panel">
+      <div class="join-head">
+        <h3 class="join-title">Join in</h3>
+        <p class="join-sub">Pick a free control — the penguin joins instantly.</p>
+      </div>
+      <ul class="join-grid">
+        <For each={slots()}>
+          {(control) => {
+            const owner = () => controlOwner(control);
+            const pad = () => parsePadControl(control);
+            const taken = () => owner() !== null;
+            const connected = () => pad() === null || props.ui.connectedPads.has(pad()!);
+            return (
+              <li>
+                <button
+                  type="button"
+                  class={[
+                    "join-slot",
+                    {
+                      taken: taken(),
+                      "is-default": !taken() && control === preferred(),
+                      offline: !taken() && !connected(),
+                    },
+                  ]}
+                  data-testid={`join-control-${control}`}
+                  data-control={control}
+                  disabled={taken() || !props.ui.canAdd}
+                  aria-label={
+                    owner()
+                      ? `${controlLabel(control)} — taken by P${owner()!.index + 1} ${owner()!.name}`
+                      : `Join with ${controlLabel(control)}`
+                  }
+                  onClick={() => props.ui.onJoin(control)}
+                >
+                  <span class="join-glyph">
+                    <ControlGlyph control={control} />
+                  </span>
+                  <span class="join-copy">
+                    <span class="join-name">{controlLabel(control)}</span>
+                    <span class="join-status">{statusFor(control)}</span>
+                  </span>
+                  <Show when={pad() !== null}>
+                    <span
+                      class={["join-pad-dot", { on: props.ui.connectedPads.has(pad()!) }]}
+                      aria-hidden="true"
+                      title={props.ui.connectedPads.has(pad()!) ? "Connected" : "Not detected yet"}
+                    />
+                  </Show>
+                </button>
+              </li>
+            );
+          }}
+        </For>
+      </ul>
+      <p class="party-add-note" id="add-penguin-note">
+        {props.note}
+      </p>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Local lobby body (single-device flow)
 // ---------------------------------------------------------------------------
 
 function LocalLobbyBody(props: {
-  addPenguin: () => void;
+  joinUi: JoinUi;
   addNote: () => string;
-  canAdd: boolean;
   startLocalRun: () => void;
 }) {
   return (
@@ -210,33 +322,40 @@ function LocalLobbyBody(props: {
             {party.length} / {MAX_PARTY} penguins
           </span>
         </header>
-        <ul class="party-list">
-          <For each={party}>{(member, index) => <PartyCard member={member} index={index()} />}</For>
-        </ul>
-        <div class="party-add-row">
-          <button
-            type="button"
-            class="btn btn-add"
-            data-testid="add-local-penguin"
-            aria-describedby="add-penguin-note"
-            disabled={!props.canAdd}
-            onClick={props.addPenguin}
-          >
-            <span class="btn-plus" aria-hidden="true">
-              ＋
-            </span>
-            Add penguin
-          </button>
-          <p class="party-add-note" id="add-penguin-note">
-            {props.addNote()}
-          </p>
-        </div>
+        <Show
+          when={party.length > 0}
+          fallback={
+            <div class="party-empty" data-testid="party-empty">
+              <span class="party-empty-icon" aria-hidden="true">
+                🐧
+              </span>
+              <span class="party-empty-copy">
+                <strong>No penguins yet</strong>
+                <span>
+                  Pick any control below to join in — WASD, Arrows, a gamepad or touch can be P1.
+                </span>
+              </span>
+            </div>
+          }
+        >
+          <ul class="party-list">
+            <For each={party}>
+              {(member, index) => <PartyCard member={member} index={index()} />}
+            </For>
+          </ul>
+        </Show>
+        <JoinPanel ui={props.joinUi} note={props.addNote()} />
       </section>
 
       <div class="lobby-side">
         <section class="pixel-panel launch-panel" aria-labelledby="launch-title">
           <p class="launch-kicker">
-            Next expedition · {party.length === 1 ? "solo penguin" : `${party.length} penguins`}
+            Next expedition ·{" "}
+            {party.length === 0
+              ? "waiting for penguins"
+              : party.length === 1
+                ? "solo penguin"
+                : `${party.length} penguins`}
           </p>
           <h2 id="launch-title" class="launch-title">
             3 snowfields · 3 igloos · 1 Big Frost
@@ -246,6 +365,7 @@ function LocalLobbyBody(props: {
             type="button"
             class="btn btn-primary btn-start"
             data-testid="start-run"
+            disabled={party.length === 0}
             onClick={props.startLocalRun}
           >
             <span class="btn-glyph" aria-hidden="true">
@@ -254,11 +374,13 @@ function LocalLobbyBody(props: {
             Start run
           </button>
           <p class="launch-note">
-            <kbd>Esc</kbd> or <kbd>P</kbd> pauses mid-run · runs take about 8–12 minutes
+            <Show when={party.length > 0} fallback="Join with any control to start a run.">
+              <kbd>Esc</kbd> or <kbd>P</kbd> pauses mid-run · runs take about 8–12 minutes
+            </Show>
           </p>
         </section>
 
-        <ControlsPanel partyLength={party.length} />
+        <ControlsPanel />
       </div>
     </div>
   );
@@ -307,9 +429,9 @@ function RemotePlayerCard(props: { penguin: RosterPenguinLike; index: number; re
 
 function NetLobbyBody(props: {
   lobby: NetLobbyState;
-  addPenguin: () => void;
+  joinUi: JoinUi;
   addNote: () => string;
-  canAdd: boolean;
+  onRemoveLocal: (index: number) => void;
   startNetRun: () => void;
 }) {
   const groups = createMemo(() => groupRoster(props.lobby.devices, props.lobby.selfPeerId));
@@ -385,18 +507,15 @@ function NetLobbyBody(props: {
                     party[row.localIndex!] ?? {
                       name: row.penguin.name,
                       colorIndex: row.penguin.colorIndex,
+                      control: "wasd",
                     }
                   }
                   index={row.localIndex!}
                   ready={row.ready}
+                  canRemove={party.length > 1}
                   onRename={() => schedulePartySync()}
                   onCommit={() => syncLocalParty()}
-                  onRemove={(i) => {
-                    if (removeLocalPenguin(i)) {
-                      playUiSfx("ui_move");
-                      syncLocalParty();
-                    }
-                  }}
+                  onRemove={props.onRemoveLocal}
                 />
               </Show>
             )}
@@ -408,37 +527,16 @@ function NetLobbyBody(props: {
                   member={member}
                   index={index()}
                   ready={selfReady()}
+                  canRemove={party.length > 1}
                   onRename={() => schedulePartySync()}
                   onCommit={() => syncLocalParty()}
-                  onRemove={(i) => {
-                    if (removeLocalPenguin(i)) {
-                      playUiSfx("ui_move");
-                      syncLocalParty();
-                    }
-                  }}
+                  onRemove={props.onRemoveLocal}
                 />
               )}
             </For>
           </Show>
         </ul>
-        <div class="party-add-row">
-          <button
-            type="button"
-            class="btn btn-add"
-            data-testid="add-local-penguin"
-            aria-describedby="add-penguin-note"
-            disabled={!props.canAdd}
-            onClick={props.addPenguin}
-          >
-            <span class="btn-plus" aria-hidden="true">
-              ＋
-            </span>
-            Add penguin
-          </button>
-          <p class="party-add-note" id="add-penguin-note">
-            {props.addNote()}
-          </p>
-        </div>
+        <JoinPanel ui={props.joinUi} note={props.addNote()} />
       </section>
 
       <div class="lobby-side">
@@ -494,7 +592,7 @@ function NetLobbyBody(props: {
           </Show>
         </section>
 
-        <ControlsPanel partyLength={party.length} />
+        <ControlsPanel />
       </div>
     </div>
   );
@@ -505,6 +603,8 @@ function NetLobbyBody(props: {
 // ---------------------------------------------------------------------------
 
 export default function Lobby() {
+  const [connectedPads, setConnectedPads] = createSignal<ReadonlySet<number>>(new Set<number>());
+
   const capacity = createMemo(() => {
     const lobby = netLobby();
     if (!lobby) return partyCapacity(party.length, 0);
@@ -512,16 +612,27 @@ export default function Lobby() {
     return partyCapacity(party.length, groups.remotePenguins);
   });
 
-  const addPenguin = () => {
-    if (!capacity().canAddLocal) {
+  const joinSeat = (control: ControlId) => {
+    if (!capacity().canAddLocal || isControlTaken(control)) {
       playUiSfx("ui_move");
       return;
     }
-    if (addLocalPenguin()) {
+    if (joinWithControl(control)) {
       playUiSfx("ui_confirm");
       if (netLobby()) syncLocalParty();
     } else {
       playUiSfx("ui_move");
+    }
+  };
+
+  const removeSeat = (index: number) => {
+    if (netLobby() && party.length <= 1) {
+      playUiSfx("ui_move");
+      return;
+    }
+    if (removeLocalPenguin(index)) {
+      playUiSfx("ui_move");
+      if (netLobby()) syncLocalParty();
     }
   };
 
@@ -531,10 +642,10 @@ export default function Lobby() {
         ? "Party full — six penguins is the room limit!"
         : "Party full — six is the limit!";
     }
-    if (party.length === 1) {
-      return "Adds P2 on this keyboard: Arrow keys move · Enter interacts. P3+ use gamepads.";
+    if (party.length === 0) {
+      return "Click any control to join — WASD, Arrows, a gamepad or touch can be P1.";
     }
-    return "Next penguin joins on gamepad 3, 4… or press A on a free controller in the lobby.";
+    return "Click a free control to add the next penguin · press A on a free gamepad to join too.";
   };
 
   const backToTitle = () => {
@@ -547,9 +658,10 @@ export default function Lobby() {
   };
 
   const startLocalRun = () => {
+    if (party.length === 0) return;
     const players: PartyMember[] = [];
     for (let i = 0; i < party.length; i++) {
-      players.push({ name: commitPartyMemberName(i), colorIndex: i });
+      players.push({ ...party[i]!, name: commitPartyMemberName(i), colorIndex: i });
     }
     playUiSfx("ui_confirm");
     session.startRun(players);
@@ -573,33 +685,53 @@ export default function Lobby() {
     playUiSfx(nextReady ? "ui_confirm" : "ui_move");
   };
 
-  // Optional: pressing South (A) on an unassigned gamepad adds a local penguin.
+  // Gamepad join: pressing South (A) on a free controller claims its pad seat.
   onSettled(() => {
     if (typeof navigator === "undefined" || typeof navigator.getGamepads !== "function") {
       return;
     }
     const wasDown = new Map<number, boolean>();
-    const timer = window.setInterval(() => {
-      let pads: (Gamepad | null)[] = [];
+    const readPads = (): (Gamepad | null)[] => {
       try {
-        pads = navigator.getGamepads() ?? [];
+        return navigator.getGamepads() ?? [];
       } catch {
-        return;
+        return [];
       }
+    };
+    const syncConnected = () => {
+      const pads = readPads();
+      const next = new Set<number>();
+      for (const pad of pads) {
+        if (!pad || pad.connected === false) continue;
+        if (pad.index >= 0 && pad.index < GAMEPAD_SEAT_COUNT) next.add(pad.index);
+      }
+      const prev = connectedPads();
+      if (next.size !== prev.size || [...next].some((index) => !prev.has(index))) {
+        setConnectedPads(next);
+      }
+    };
+    syncConnected();
+    const timer = window.setInterval(() => {
+      syncConnected();
+      const pads = readPads();
       for (const pad of pads) {
         if (!pad || pad.connected === false) continue;
         const pressed = Boolean(pad.buttons?.[0]?.pressed || (pad.buttons?.[0]?.value ?? 0) > 0.5);
         const before = wasDown.get(pad.index) ?? false;
         wasDown.set(pad.index, pressed);
-        if (pressed && !before && pad.index >= party.length && capacity().canAddLocal) {
-          if (addLocalPenguin()) {
-            playUiSfx("ui_confirm");
-            if (netLobby()) syncLocalParty();
-          }
-        }
+        if (!pressed || before) continue;
+        if (pad.index < 0 || pad.index >= GAMEPAD_SEAT_COUNT) continue;
+        const control = padControl(pad.index);
+        if (!isControlTaken(control) && capacity().canAddLocal) joinSeat(control);
       }
     }, 120);
     return () => window.clearInterval(timer);
+  });
+
+  const joinUi = (): JoinUi => ({
+    canAdd: capacity().canAddLocal,
+    connectedPads: connectedPads(),
+    onJoin: joinSeat,
   });
 
   return (
@@ -627,20 +759,15 @@ export default function Lobby() {
         <Show
           when={netLobby()}
           fallback={
-            <LocalLobbyBody
-              addPenguin={addPenguin}
-              addNote={addNote}
-              canAdd={capacity().canAddLocal}
-              startLocalRun={startLocalRun}
-            />
+            <LocalLobbyBody joinUi={joinUi()} addNote={addNote} startLocalRun={startLocalRun} />
           }
         >
           {(lobby) => (
             <NetLobbyBody
               lobby={lobby()}
-              addPenguin={addPenguin}
+              joinUi={joinUi()}
               addNote={addNote}
-              canAdd={capacity().canAddLocal}
+              onRemoveLocal={removeSeat}
               startNetRun={startNetRun}
             />
           )}

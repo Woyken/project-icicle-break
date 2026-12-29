@@ -37,7 +37,8 @@ Every pull request gets a preview at `https://woyken.github.io/project-icicle-br
 ### Solo or local co-op
 
 1. Run `pnpm dev` (or open the live/PR-preview URL) and press **Play**.
-2. Optionally add local penguins in **Base Camp** (up to 6), then **Start run**.
+2. In **Base Camp**, click a free control seat (WASD, Arrows, Gamepad 1–4, or Touch) to join in
+   (up to 6 penguins), then **Start run**.
 
 ### Online multiplayer (2–6 penguins across devices, peer-to-peer)
 
@@ -70,19 +71,23 @@ Every pull request gets a preview at `https://woyken.github.io/project-icicle-br
 2. Survive three legs and topple **Big Frost** at the final wreck. Win or wipe, you return to
    the lobby for another run.
 
-### Controls
+### Controls (click-to-join seats)
 
-| Player      | Move                                       | Interact                                |
-| ----------- | ------------------------------------------ | --------------------------------------- |
-| P1          | `WASD` (solo also arrow keys)              | `E` / `Space` (solo also `Enter`)       |
-| P2 (local)  | Arrow keys                                 | `Enter` / `NumpadEnter` / `Right Shift` |
-| P3+ (local) | Gamepad left stick / D-pad                 | Gamepad South / A                       |
-| Pause       | `Esc` or `P` (or the pause button)         |                                         |
-| Touch       | Virtual stick + Use button (single player) |                                         |
+Every local penguin claims its own **control seat** in Base Camp by clicking a tile (or pressing
+`A` on a free gamepad). Join order only decides the player tag (`P1`…`P6`) — any seat can be
+`P1`, including Arrows, a gamepad or touch:
 
-One keyboard player is supported by spec; P2's arrow-key fallback exists so local thaw, carry
-and frostbite mechanics are playable on one machine. Local multi-penguin play shares one fitted
-camera; full dynamic split view remains a later pass.
+| Seat        | Move                                | Interact                                |
+| ----------- | ----------------------------------- | --------------------------------------- |
+| `WASD`      | `W A S D`                           | `E` / `Space`                           |
+| `Arrows`    | `↑ ← ↓ →`                           | `Enter` / `NumpadEnter` / `Right Shift` |
+| `Gamepad 1–4` | Left stick / D-pad                | South / `A`                             |
+| `Touch`     | Virtual stick (landscape)           | `USE` button                            |
+| Pause       | `Esc` or `P` (or the pause button)  |                                         |
+
+Removing a penguin frees its seat for someone else. A solo penguin also accepts both keyboard
+clusters and touch as a convenience fallback. Local multi-penguin play shares one fitted camera;
+full dynamic split view remains a later pass.
 
 ## What's in M1–M3
 
@@ -148,9 +153,11 @@ camera; full dynamic split view remains a later pass.
 - **Audio:** 5 bundled tracks (explore ~40 s, igloo ~24 s, boss ~32 s, victory/wipe jingles)
   and 40 SFX, synthesized offline as chiptune AAC/WAV (1.37 MB total), played through Web
   Audio with unlock-on-gesture, crossfades and mute.
-- **Local co-op & touch:** 2–6 local penguins on one device (P2 keyboard fallback, P3+ gamepads)
-  share one fitted camera; touch devices get a virtual stick + Use button in landscape, and the
-  same online room UI works on phones (guest touch play + QR invite).
+- **Local co-op & touch:** up to 6 local penguins on one device join by clicking a control seat
+  (WASD cluster, Arrows cluster, Gamepad 1–4, or Touch) with grouped pixel keycap/gamepad glyphs
+  in the lobby, party cards, controls legend and pause modal; seats share one fitted camera.
+  Touch devices get a virtual stick + Use button in landscape, and the same online room UI works
+  on phones (guest touch play + QR invite).
 
 ### Art & audio previews
 

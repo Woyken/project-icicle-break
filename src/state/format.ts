@@ -3,6 +3,12 @@
  * No DOM, no Solid, no renderer imports — unit-tested in format.test.ts.
  */
 
+import {
+  controlLabel,
+  defaultControlForIndex,
+  interactKeyLabel,
+  type ControlId,
+} from "../input/mapping";
 import { SET_BONUS_NAMES, SET_BONUS_TEXT, SLOT_LABELS, comparePickup } from "../sim/items";
 import type { Equipment, ItemComparison, ItemId, ItemSet } from "../sim/types";
 
@@ -89,23 +95,43 @@ export function pickupComparisonText(equipment: Equipment, itemId: ItemId): stri
 export const TOUCH_INTERACT_LABEL = "Use";
 
 /**
- * Prompt keycap for a local penguin slot: P1 = E (or "Use" on touch devices),
- * P2 = Enter (keyboard), P3+ = gamepad A. Only P1 ever swaps to the touch label:
- * P2 keeps its keyboard keycap even in touch sessions with 2 local penguins.
+ * Prompt keycap for a seat. Pass the seat's ControlId for explicit seats
+ * (WASD → E, Arrows → Enter, gamepad → A, Touch → Use). Passing a numeric slot
+ * keeps the legacy index-based hint (P1 is touch-aware on touch devices).
  */
-export function promptKeyFor(localIndex: number, touch = false): string {
-  if (localIndex === 0) return touch ? TOUCH_INTERACT_LABEL : "E";
-  if (localIndex === 1) return "Enter";
-  return "A";
+export function promptKeyFor(control: ControlId, touch?: boolean): string;
+export function promptKeyFor(localIndex: number, touch?: boolean): string;
+export function promptKeyFor(controlOrIndex: ControlId | number, touch = false): string {
+  if (typeof controlOrIndex === "number") {
+    if (controlOrIndex === 0) return touch ? TOUCH_INTERACT_LABEL : "E";
+    if (controlOrIndex === 1) return "Enter";
+    return "A";
+  }
+  return interactKeyLabel(controlOrIndex);
 }
 
-/** Human label for which device controls a local penguin slot (touch-aware for P1). */
-export function controlHintFor(localIndex: number, touch = false): string {
-  if (localIndex === 0) {
-    return touch ? "Left stick to move · USE to interact" : "WASD to move · E or Space to interact";
+/** Human hint for the control bound to a seat (accepts a ControlId or legacy slot index). */
+export function controlHintFor(control: ControlId, touch?: boolean): string;
+export function controlHintFor(localIndex: number, touch?: boolean): string;
+export function controlHintFor(controlOrIndex: ControlId | number, touch = false): string {
+  const control: ControlId =
+    typeof controlOrIndex === "number"
+      ? controlOrIndex === 0 && touch
+        ? "touch"
+        : defaultControlForIndex(controlOrIndex)
+      : controlOrIndex;
+  switch (control) {
+    case "wasd":
+      return "WASD to move · E or Space to interact";
+    case "arrows":
+      return "Arrow keys to move · Enter to interact";
+    case "touch":
+      return "Left stick to move · USE to interact";
+    default: {
+      const label = controlLabel(control);
+      return `${label} · left stick / D-pad · A to interact`;
+    }
   }
-  if (localIndex === 1) return "Arrow keys to move · Enter to interact";
-  return `Gamepad ${localIndex + 1} · left stick / D-pad · A to interact`;
 }
 
 /** Short tag ("P1", "P2", …) for a local penguin slot. */
