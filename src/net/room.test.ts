@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import {
   APP_ID,
-  DEFAULT_RELAY_URLS,
   MAX_ROOM_USERS,
   buildJoinUrl,
   generateRoomId,
@@ -24,14 +23,6 @@ describe("room constants", () => {
   it("matches the contract", () => {
     expect(APP_ID).toBe("woyken/project-icicle-break");
     expect(MAX_ROOM_USERS).toBe(6);
-  });
-
-  it("uses a curated list of healthy public signalling relays", () => {
-    expect(DEFAULT_RELAY_URLS.length).toBeGreaterThanOrEqual(6);
-    expect(new Set(DEFAULT_RELAY_URLS).size).toBe(DEFAULT_RELAY_URLS.length);
-    for (const url of DEFAULT_RELAY_URLS) expect(url).toMatch(/^wss:\/\/\S+$/);
-    expect(DEFAULT_RELAY_URLS).toContain("wss://relay.primal.net");
-    expect(DEFAULT_RELAY_URLS).toContain("wss://nos.lol");
   });
 });
 
