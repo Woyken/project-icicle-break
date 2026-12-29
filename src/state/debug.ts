@@ -64,15 +64,24 @@ export interface DebugUi {
   hud: HudSnapshot;
   party: PartyMember[];
   hasState: boolean;
-  /** M3 online info (docs/mp-contract.md): "local" outside rooms, else "host" / "guest". */
+  /** Online room membership: "local" outside rooms, "peer" inside a hostless room. */
   netRole: NetMode;
+  /** Current simulation role for this device: local, temporary leader, or follower. */
+  simRole: "local" | "leader" | "follower";
   roomId: string | null;
-  hostPeerId: string | null;
+  leaderId: string | null;
+  leaderEpoch: number;
   selfPeerId: string | null;
   /** Devices in the room incl. this one (1 when local / not in a room). */
   peerCount: number;
   /** Lobby roster while in a room (empty array outside rooms). */
   lobbyDevices: DebugUiLobbyDevice[];
+  /** Lobby ready/start vote state (peer rooms only; defaults outside rooms). */
+  gameInProgress: boolean;
+  selfReady: boolean;
+  readyCount: number;
+  requiredReady: number;
+  countdownRemainingMs: number | null;
 }
 
 export interface DebugUiLobbyDevice {
@@ -80,6 +89,7 @@ export interface DebugUiLobbyDevice {
   label: string;
   isHost: boolean;
   connected: boolean;
+  ready: boolean;
   penguins: { name: string; colorIndex: number; penguinId: number | null }[];
 }
 
@@ -213,16 +223,24 @@ function getUi(): DebugUi {
     party: party.map((member) => ({ name: member.name, colorIndex: member.colorIndex })),
     hasState: state !== null,
     netRole: role,
+    simRole: session.netRole,
     roomId: lobby?.roomId ?? null,
-    hostPeerId: lobby?.hostPeerId ?? null,
+    leaderId: lobby?.leaderId ?? null,
+    leaderEpoch: lobby?.leaderEpoch ?? 0,
     selfPeerId: lobby?.selfPeerId ?? null,
     peerCount: lobby ? lobby.devices.length : 1,
+    gameInProgress: lobby?.gameInProgress ?? false,
+    selfReady: lobby?.selfReady ?? false,
+    readyCount: lobby?.readyCount ?? 0,
+    requiredReady: lobby?.requiredReady ?? 0,
+    countdownRemainingMs: lobby?.countdownRemainingMs ?? null,
     lobbyDevices: lobby
       ? lobby.devices.map((device) => ({
           peerId: device.peerId,
           label: device.label,
           isHost: device.isHost,
           connected: device.connected,
+          ready: device.ready === true,
           penguins: device.penguins.map((penguin) => ({
             name: penguin.name,
             colorIndex: penguin.colorIndex,
@@ -237,9 +255,9 @@ function getNet(): DebugNetInfo | null {
   return getNetInfo();
 }
 
-/** Guest sessions only hold a read-only interpolated view: mutating debug hooks are host/local only. */
+/** Followers only hold a read-only interpolated view: mutating debug hooks need local/leader. */
 function canDriveSim(): boolean {
-  return session.netRole !== "guest";
+  return session.netRole === "local" || session.netRole === "leader";
 }
 
 /** Moves every local penguin onto the current field leg's igloo door zone. */
@@ -337,7 +355,7 @@ function killBoss(): boolean {
   state.kills += 1;
   finishRun(state, true, []);
   syncResultFromState();
-  session.flushHostSync();
+  session.flushPeerSync();
   return true;
 }
 
@@ -368,7 +386,7 @@ function wipe(): boolean {
   if (state.phase === "field" || state.phase === "boss") return true;
   finishRun(state, false, []);
   syncResultFromState();
-  session.flushHostSync();
+  session.flushPeerSync();
   return true;
 }
 

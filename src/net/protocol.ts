@@ -57,6 +57,8 @@ export interface NetRosterPenguin {
   name: string;
   colorIndex: number;
   penguinId: number | null;
+  /** Ready-vote checkmark for this player (all local penguins on a device vote together). */
+  ready?: boolean;
 }
 
 export interface NetRosterEntry {
@@ -65,9 +67,9 @@ export interface NetRosterEntry {
   isHost: boolean;
   connected: boolean;
   penguins: NetRosterPenguin[];
+  /** Lobby ready/start vote (checkmark on the device card). */
+  ready?: boolean;
 }
-
-export type NetRunStatus = "lobby" | "run" | "results";
 
 // ---------------------------------------------------------------------------
 // Static run state (JSON-safe)
@@ -222,59 +224,121 @@ export interface ViewSnapshot {
   events: SimEvent[];
 }
 
-// ---------------------------------------------------------------------------
-// Action message shapes (Trystero makeAction names)
-// ---------------------------------------------------------------------------
-
-export interface HelloMessage {
-  t: "hello";
-  name: string;
-  penguins: NetPenguinSpec[];
-  resumeToken?: string;
-}
-
-export type WelcomeRejectReason = "room-full" | "in-progress" | "bad-hello";
-
-export interface WelcomeOkMessage {
-  t: "welcome";
-  ok: true;
-  hostPeerId: string;
-  you: { peerId: string; penguinIds: number[] };
-  roster: NetRosterEntry[];
-  status: NetRunStatus;
-}
-
-export interface WelcomeRejectMessage {
-  t: "welcome";
-  ok: false;
-  reason: WelcomeRejectReason;
-}
-
-export type WelcomeMessage = WelcomeOkMessage | WelcomeRejectMessage;
-
-export interface PartyMessage {
-  t: "party";
-  hostPeerId: string;
-  roster: NetRosterEntry[];
-  status: NetRunStatus;
-}
-
-export type PhaseKind = "run-start" | "update" | "to-lobby";
-
-export interface PhaseMessage {
-  t: "phase";
-  kind: PhaseKind;
-  static?: RunStaticState;
-  snapshot?: ViewSnapshot;
-  roster?: NetRosterEntry[];
-}
-
 export interface InputEntry {
   id: number;
   seq: number;
   moveX: number;
   moveY: number;
   interact: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Hostless peer-to-peer run metadata + full-state replication
+// ---------------------------------------------------------------------------
+
+/**
+ * Shared metadata for a run. Every peer stores the same value; when the
+ * simulation leader disappears, a remaining peer increments `epoch`, takes
+ * `leaderId`, and broadcasts a fresh `run-sync` with its full replicated state.
+ */
+export interface RunMeta {
+  runKey: string;
+  runId: number;
+  seed: number;
+  startedAt: number;
+  leaderId: string;
+  epoch: number;
+  /** Stable client id -> owned penguin ids. */
+  assignments: Record<string, number[]>;
+  /** Penguin id -> stable client id. */
+  penguinPeer: Record<number, string>;
+  /** Stable client id -> resume token (lets a reloaded peer reclaim its seats). */
+  tokens: Record<string, string>;
+}
+
+/**
+ * Encodes a complete authoritative RunState (including RNG state and spawn
+ * timers) for periodic replication / failover persistence. JSON cannot carry
+ * Infinity (Frozen Fish pierce) so a sentinel round-trips it exactly.
+ */
+export function encodeRunState(state: RunState): string {
+  return JSON.stringify(state, (_key, value: unknown) => {
+    if (value === Number.POSITIVE_INFINITY) return "__ICICLE_INF__";
+    if (value === Number.NEGATIVE_INFINITY) return "__ICICLE_NINF__";
+    if (typeof value === "number" && Number.isNaN(value)) return 0;
+    return value;
+  });
+}
+
+export function decodeRunState(raw: unknown): RunState | null {
+  if (typeof raw !== "string" || raw.length === 0) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw, (_key, value: unknown) => {
+      if (value === "__ICICLE_INF__") return Number.POSITIVE_INFINITY;
+      if (value === "__ICICLE_NINF__") return Number.NEGATIVE_INFINITY;
+      return value;
+    });
+  } catch {
+    return null;
+  }
+  if (!isRecord(parsed)) return null;
+  if (typeof parsed.seed !== "number" || !Number.isFinite(parsed.seed)) return null;
+  if (typeof parsed.tick !== "number" || !Number.isFinite(parsed.tick)) return null;
+  if (typeof parsed.time !== "number" || !Number.isFinite(parsed.time)) return null;
+  if (!isRunPhase(parsed.phase)) return null;
+  if (typeof parsed.leg !== "number" || !Number.isFinite(parsed.leg)) return null;
+  if (!Array.isArray(parsed.penguins) || !isRecord(parsed.layout)) return null;
+  if (!Array.isArray(parsed.enemies) || !Array.isArray(parsed.projectiles)) return null;
+  if (!Array.isArray(parsed.groundItems) || !Array.isArray(parsed.motes)) return null;
+  if (!Array.isArray(parsed.chests)) return null;
+  if (!isRecord(parsed.rng) || typeof parsed.rng.a !== "number") return null;
+  return parsed as unknown as RunState;
+}
+
+export function parseRunMeta(raw: unknown): RunMeta | null {
+  if (!isRecord(raw)) return null;
+  if (typeof raw.runKey !== "string" || raw.runKey.length === 0) return null;
+  if (typeof raw.runId !== "number" || !Number.isFinite(raw.runId)) return null;
+  if (typeof raw.seed !== "number" || !Number.isFinite(raw.seed)) return null;
+  if (typeof raw.startedAt !== "number" || !Number.isFinite(raw.startedAt)) return null;
+  if (typeof raw.leaderId !== "string" || raw.leaderId.length === 0) return null;
+  if (typeof raw.epoch !== "number" || !Number.isFinite(raw.epoch)) return null;
+  const assignments: Record<string, number[]> = {};
+  if (isRecord(raw.assignments)) {
+    for (const [clientId, idsRaw] of Object.entries(raw.assignments)) {
+      if (!Array.isArray(idsRaw)) continue;
+      const ids: number[] = [];
+      for (const id of idsRaw) {
+        if (typeof id === "number" && Number.isFinite(id)) ids.push(Math.trunc(id));
+      }
+      assignments[clientId] = ids;
+    }
+  }
+  const penguinPeer: Record<number, string> = {};
+  if (isRecord(raw.penguinPeer)) {
+    for (const [idKey, clientId] of Object.entries(raw.penguinPeer)) {
+      const id = Number(idKey);
+      if (Number.isFinite(id) && typeof clientId === "string") penguinPeer[id] = clientId;
+    }
+  }
+  const tokens: Record<string, string> = {};
+  if (isRecord(raw.tokens)) {
+    for (const [clientId, token] of Object.entries(raw.tokens)) {
+      if (typeof token === "string" && token.length > 0) tokens[clientId] = token;
+    }
+  }
+  return {
+    runKey: raw.runKey,
+    runId: raw.runId,
+    seed: raw.seed,
+    startedAt: raw.startedAt,
+    leaderId: raw.leaderId,
+    epoch: Math.trunc(raw.epoch),
+    assignments,
+    penguinPeer,
+    tokens,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -356,57 +420,6 @@ export function sanitizeLocalPenguins(raw: unknown, fallbackName = "Pip"): NetPe
     out.push(sanitizePenguinSpec(item, i === 0 ? fallbackName : `Penguin ${i + 1}`, i));
   }
   if (out.length === 0) out.push({ name: sanitizeName(fallbackName, "Pip"), colorIndex: 0 });
-  return out;
-}
-
-export function parseHello(raw: unknown): HelloMessage | null {
-  if (!isRecord(raw) || raw.t !== "hello" || typeof raw.name !== "string") return null;
-  const penguins = parsePenguinSpecs(raw.penguins);
-  if (!penguins) return null;
-  const tokenRaw = raw.resumeToken;
-  const resumeToken =
-    typeof tokenRaw === "string" && tokenRaw.trim().length > 0
-      ? tokenRaw.trim().slice(0, 128)
-      : undefined;
-  const out: HelloMessage = {
-    t: "hello",
-    name: sanitizeName(raw.name, "Penguin"),
-    penguins,
-  };
-  if (resumeToken !== undefined) out.resumeToken = resumeToken;
-  return out;
-}
-
-export function sanitizeRoster(raw: unknown): NetRosterEntry[] {
-  if (!Array.isArray(raw)) return [];
-  const out: NetRosterEntry[] = [];
-  for (const entry of raw) {
-    if (out.length >= 6) break;
-    if (!isRecord(entry) || typeof entry.peerId !== "string" || entry.peerId.length === 0) continue;
-    const penguinsRaw = Array.isArray(entry.penguins) ? entry.penguins : [];
-    const penguins: NetRosterPenguin[] = [];
-    for (let i = 0; i < penguinsRaw.length && penguins.length < MAX_NET_PENGUINS; i++) {
-      const p = penguinsRaw[i];
-      if (!isRecord(p)) continue;
-      const idRaw = p.penguinId;
-      const penguinId =
-        typeof idRaw === "number" && Number.isFinite(idRaw)
-          ? clampNumber(Math.trunc(idRaw), 1, MAX_NET_PENGUINS)
-          : null;
-      penguins.push({
-        name: sanitizeName(p.name, `Penguin ${i + 1}`),
-        colorIndex: sanitizeColorIndex(p.colorIndex, i),
-        penguinId,
-      });
-    }
-    out.push({
-      peerId: entry.peerId,
-      label: sanitizeName(entry.label, "Guest"),
-      isHost: entry.isHost === true,
-      connected: entry.connected !== false,
-      penguins,
-    });
-  }
   return out;
 }
 

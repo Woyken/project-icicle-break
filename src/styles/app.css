@@ -1270,6 +1270,26 @@ kbd {
   border-radius: 3px;
 }
 
+.party-ready {
+  position: absolute;
+  right: 3px;
+  top: 3px;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  font-family: var(--font-display);
+  font-size: 0.72rem;
+  font-weight: 900;
+  line-height: 1;
+  color: #04211d;
+  background: var(--aurora-teal);
+  border: 2px solid var(--ink);
+  border-radius: 4px;
+  box-shadow: 0 2px 0 var(--ink);
+}
+
 .party-info {
   min-width: 0;
   display: flex;
@@ -4043,6 +4063,46 @@ kbd {
   background: var(--glow);
   box-shadow: 0 0 8px var(--glow);
   animation: blink 1.2s steps(2, end) infinite;
+}
+
+.device-ready {
+  flex: none;
+  padding: 1px 6px 2px;
+  font-family: var(--font-display);
+  font-size: 0.56rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  color: #04211d;
+  background: var(--aurora-teal);
+  border: 2px solid var(--ink);
+  border-radius: 4px;
+  box-shadow: 0 2px 0 var(--ink);
+}
+
+.btn-start.is-ready {
+  color: #04211d;
+  background: linear-gradient(180deg, #9af7df, var(--aurora-teal));
+}
+
+.ready-status {
+  margin: 0.45rem 0 0;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.start-countdown {
+  margin: 0.35rem 0 0;
+  font-family: var(--font-display);
+  font-size: 0.95rem;
+  font-weight: 800;
+  color: var(--glow);
+  text-shadow: 0 2px 0 var(--ink);
+}
+
+.game-in-progress {
+  margin-top: 0.35rem;
 }
 
 /* ------------------------------------ system modal / banner / results */

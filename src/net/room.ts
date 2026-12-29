@@ -3,7 +3,7 @@
  * join URL building, signalling relay override hook and room opening.
  */
 
-import { joinRoom, roles, type Room, type SelfInfo } from "trystero";
+import { joinRoom, type Room, type SelfInfo } from "trystero";
 
 export const APP_ID = "woyken/project-icicle-break";
 export const MAX_ROOM_USERS = 6;
@@ -133,22 +133,20 @@ export function getSignalRelayUrls(): string[] | null {
 }
 
 /**
- * Opens a Trystero Nostr room for the host (roles selfAsAdmin) or a guest.
- * Awaits room.getSelf() (which awaits room.ready) and returns both.
- *
- * Note: for a host the returned `self.roomId` is the effective self-certifying
- * id (`<requested>~<userId>`); use it for invite links / HostNet.roomId.
+ * Opens a plain Trystero Nostr room. Every device joins as an equal peer: no
+ * `roles` plugin, no self-certifying host suffix, so a reloaded page can rejoin
+ * exactly the same room id. (`_isHost` is accepted for call-site compatibility
+ * and ignored.)
  */
 export async function openRoom(
   roomId: string,
-  isHost: boolean,
+  _isHost = false,
 ): Promise<{ room: Room; self: SelfInfo }> {
   const relayUrls = getSignalRelayUrls();
   const room = joinRoom(
     {
       appId: APP_ID,
       maxUsers: MAX_ROOM_USERS,
-      use: [roles(isHost ? { selfAsAdmin: true } : undefined)],
       identity: "local",
       ...(relayUrls ? { relayConfig: { urls: relayUrls, redundancy: 1 } } : {}),
     },

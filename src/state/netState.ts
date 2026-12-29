@@ -1,47 +1,50 @@
 /**
- * Online multiplayer state for M3: Solid signals + actions wrapping the
- * src/net HostNet / GuestNet sessions (docs/mp-contract.md).
+ * Hostless online multiplayer state: Solid signals + actions wrapping the
+ * peer-to-peer PeerNet session (src/net/peerSession.ts).
  *
- *  - Landing: createRoom() / joinRoom(code)
- *  - Lobby:   netLobby (room link, QR data URL, devices, status), syncLocalParty()
- *  - Host:    hostStartRun(), hostBackToLobby(), quitRunToLobby()
- *  - Guest:   onRunStart → session.enterGuest, onToLobby → lobby, requestLobbyFromGuest()
- *  - Modals:  host-left / room-full / join-failed via systemModal; connection banner
- *
- * Local play never touches this module (netMode stays "local").
+ * Every device is an equal peer. Any peer can create/join a room, edit its
+ * party, start a run, and return the room to the lobby after results. During a
+ * run one peer temporarily drives the simulation as leader; if it leaves or
+ * reloads, a remaining peer takes over automatically, and the reloaded page
+ * rejoins the same room and resumes the run.
  */
 
 import { createSignal } from "solid-js";
 import { toDataURL as qrToDataURL } from "qrcode";
-import { joinGuestNet, type GuestNet, type NetGuestLobby } from "../net/guestSession";
-import { createHostNet, type HostNet, type NetLobbyView } from "../net/hostSession";
+import {
+  clearActivePeerSession,
+  clearSavedPeerRun,
+  createPeerNet,
+  loadActivePeerSession,
+  loadSavedPeerRun,
+  type NetPeerLobby,
+  type PeerNet,
+  type PeerRejectReason,
+  type PeerRunContext,
+} from "../net/peerSession";
 import type { NetRosterEntry } from "../net/protocol";
-import { buildJoinUrl, sanitizeRoomId } from "../net/room";
+import { buildJoinUrl, parseRoomFromSearch, sanitizeRoomId } from "../net/room";
 import { createRun } from "../sim/createRun";
-import type { RunState } from "../sim/types";
 import * as audioBridge from "./audioBridge";
-import { partyForRun, screen, setScreen } from "./appState";
+import { partyForRun, replaceParty, screen, setScreen } from "./appState";
 import {
   createFailedModal,
   generateQrDataUrl,
-  hostLeftModal,
   joinCodeError,
   modalOkEffect,
   netStatusLine,
   normalizeJoinCode,
   rejectModal,
   type NetBusy,
-  type NetRole,
-  type RejectReason,
   type SystemModalModel,
 } from "./netHelpers";
 import { session } from "./session";
 
-export type NetMode = NetRole;
+export type NetMode = "local" | "peer";
 
 export interface NetLobbyState {
-  role: "host" | "guest";
-  status: "connecting" | "hosting" | "connected" | "error";
+  role: "peer";
+  status: "connecting" | "connected" | "error";
   roomId: string;
   /** Shareable invite URL (origin + pathname + ?room=…). */
   link: string;
@@ -49,8 +52,18 @@ export interface NetLobbyState {
   qrDataUrl: string | null;
   devices: NetRosterEntry[];
   selfPeerId: string;
-  hostPeerId: string | null;
+  /** Current temporary simulation leader inside a run (null in the lobby). */
+  leaderId: string | null;
+  leaderEpoch: number;
   error: string | null;
+  /** True while another run is active and this peer is waiting in the lobby. */
+  gameInProgress: boolean;
+  selfReady: boolean;
+  readyCount: number;
+  requiredReady: number;
+  countdownRemainingMs: number | null;
+  countdownInitiatorId: string | null;
+  totalPenguins: number;
 }
 
 export interface DebugNetInfo {
@@ -59,12 +72,18 @@ export interface DebugNetInfo {
   link: string;
   status: NetLobbyState["status"];
   selfPeerId: string;
-  hostPeerId: string | null;
+  leaderId: string | null;
+  leaderEpoch: number;
   error: string | null;
   statusLine: string;
   totalPenguins: number;
   qrReady: boolean;
   devices: NetRosterEntry[];
+  gameInProgress: boolean;
+  selfReady: boolean;
+  readyCount: number;
+  requiredReady: number;
+  countdownRemainingMs: number | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -86,14 +105,12 @@ export { connectionIssue, lobbyRequested, netBusy, netJoinError, netLobby, netMo
 // Non-reactive handles
 // ---------------------------------------------------------------------------
 
-let hostNet: HostNet | null = null;
-let guestNet: GuestNet | null = null;
-let hostToken = 0;
-let guestToken = 0;
+let peerNet: PeerNet | null = null;
+let netToken = 0;
 let partySyncTimer: ReturnType<typeof setTimeout> | null = null;
 let qrLink: string | null = null;
 let qrToken = 0;
-let pendingGuestRun: RunState | null = null;
+let pendingPeerRun: PeerRunContext | null = null;
 
 function errorMessage(error: unknown): string {
   if (error instanceof Error && error.message) return error.message;
@@ -108,6 +125,19 @@ function clearPartySyncTimer(): void {
   }
 }
 
+/** Mirror the active room into `?room=<id>` so reload/share keeps the same room. */
+function syncRoomToUrl(roomId: string | null): void {
+  try {
+    if (typeof window === "undefined" || !window.history?.replaceState) return;
+    const url = new URL(window.location.href);
+    if (roomId) url.searchParams.set("room", roomId);
+    else url.searchParams.delete("room");
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  } catch {
+    // history/URL unavailable — keep going without touching the address bar
+  }
+}
+
 function qrLinkFor(roomId: string): string {
   try {
     return buildJoinUrl(roomId);
@@ -119,7 +149,6 @@ function qrLinkFor(roomId: string): string {
   }
 }
 
-/** Generates the QR data URL once per invite link (cached across lobby updates). */
 function ensureQr(link: string): void {
   if (qrLink === link) return;
   qrLink = link;
@@ -138,87 +167,53 @@ function applyLobby(next: Omit<NetLobbyState, "qrDataUrl">): void {
   setNetLobby({ ...next, qrDataUrl: qr });
 }
 
-function applyHostLobby(view: NetLobbyView): void {
+function applyPeerLobby(view: NetPeerLobby): void {
   const link = qrLinkFor(view.roomId);
   applyLobby({
-    role: "host",
+    role: "peer",
     status: view.status,
     roomId: view.roomId,
     link,
     devices: view.devices ?? [],
     selfPeerId: view.selfPeerId,
-    hostPeerId: view.hostPeerId,
+    leaderId: view.leaderId ?? null,
+    leaderEpoch: view.leaderEpoch ?? 0,
     error: view.error ?? null,
-  });
-}
-
-function applyGuestLobby(view: NetGuestLobby): void {
-  const link = qrLinkFor(view.roomId);
-  applyLobby({
-    role: "guest",
-    status: view.status,
-    roomId: view.roomId,
-    link,
-    devices: view.devices ?? [],
-    selfPeerId: view.selfPeerId,
-    hostPeerId: view.hostPeerId ?? null,
-    error: view.error ?? null,
+    gameInProgress: view.gameInProgress === true,
+    selfReady: view.selfReady === true,
+    readyCount: view.readyCount ?? 0,
+    requiredReady: view.requiredReady ?? 1,
+    countdownRemainingMs: view.countdownRemainingMs ?? null,
+    countdownInitiatorId: view.countdownInitiatorId ?? null,
+    totalPenguins:
+      view.totalPenguins ?? (view.devices ?? []).reduce((sum, d) => sum + d.penguins.length, 0),
   });
 }
 
 // ---------------------------------------------------------------------------
-// Host callbacks
+// Peer callbacks
 // ---------------------------------------------------------------------------
 
-function handleHostLobbyChange(view: NetLobbyView): void {
-  if (netMode() !== "host" || !hostNet) return;
-  applyHostLobby(view);
-}
-
-function handleHostPeerLeftDuringRun(peerId: string, penguinIds: number[]): void {
-  session.handlePeerLeftDuringRun(peerId, penguinIds);
-}
-
-function handleHostPeerResumed(peerId: string, penguinIds: number[]): void {
-  session.handlePeerResumed(peerId, penguinIds);
-}
-
-function handleHostError(info: { code: string; message: string }): void {
-  if (netMode() !== "host") return;
-  const existing = netLobby();
-  if (existing) {
-    setNetLobby({
-      ...existing,
-      status: "error",
-      error: info.message || info.code,
-    });
+function enterPeerRun(ctx: PeerRunContext): void {
+  const net = peerNet;
+  if (!net) {
+    pendingPeerRun = ctx;
+    return;
   }
-  setConnectionIssue("reconnecting");
-}
-
-// ---------------------------------------------------------------------------
-// Guest callbacks
-// ---------------------------------------------------------------------------
-
-function enterGuestRun(state: RunState): void {
-  if (!guestNet) return;
   setLobbyRequested(false);
   setConnectionIssue(null);
-  session.enterGuest(guestNet, state);
+  if (ctx.isLeader) {
+    session.enterLeaderRun(ctx.state, net);
+  } else {
+    session.enterFollower(net, ctx.state);
+  }
   setScreen("game");
 }
 
-function handleGuestLobbyChange(view: NetGuestLobby): void {
-  // May fire while joinGuestNet() is still resolving — always apply it so the
-  // lobby shows the fresh roster/status as soon as the screen switches.
-  if (view.status === "connected") setConnectionIssue(null);
-  applyGuestLobby(view);
-}
-
-function handleGuestRejected(reason: RejectReason, detail?: string): void {
-  guestToken += 1;
-  pendingGuestRun = null;
-  teardownGuestNet();
+function handlePeerRejected(reason: PeerRejectReason, detail?: string): void {
+  netToken += 1;
+  pendingPeerRun = null;
+  teardownPeerNet();
   setNetMode("local");
   setNetLobby(null);
   setNetBusy("idle");
@@ -228,66 +223,35 @@ function handleGuestRejected(reason: RejectReason, detail?: string): void {
   setSystemModal(rejectModal(reason, detail));
 }
 
-function handleGuestRunStart(state: RunState): void {
-  if (!guestNet) {
-    pendingGuestRun = state;
-    return;
-  }
-  enterGuestRun(state);
-}
-
-function handleGuestToLobby(_roster: NetRosterEntry[]): void {
-  pendingGuestRun = null;
+function handlePeerToLobby(): void {
+  pendingPeerRun = null;
   setLobbyRequested(false);
   setConnectionIssue(null);
   session.quit();
   setScreen("lobby");
-  if (guestNet) {
+  if (peerNet) {
     try {
-      applyGuestLobby(guestNet.getLobby());
+      applyPeerLobby(peerNet.getLobby());
     } catch {
       // ignore
     }
   }
 }
 
-function handleHostLeft(): void {
-  guestToken += 1;
-  pendingGuestRun = null;
-  teardownGuestNet();
-  setNetMode("local");
-  setNetLobby(null);
-  setNetBusy("idle");
-  setConnectionIssue(null);
-  setLobbyRequested(false);
-  // Clean up the game loop/audio first, then show the modal over the landing screen.
-  session.quit();
-  setScreen("landing");
-  setSystemModal(hostLeftModal());
-}
-
-function handleGuestConnectionIssue(status: "reconnecting" | "lost"): void {
-  setConnectionIssue(status);
+function handleCountdownComplete(): void {
+  if (netMode() !== "peer" || !peerNet) return;
+  if (screen() !== "lobby") return;
+  if (peerNet.getRunMeta()) return;
+  void startOnlineRun();
 }
 
 // ---------------------------------------------------------------------------
-// Teardown
+// Teardown / reset
 // ---------------------------------------------------------------------------
 
-function teardownHostNet(): void {
-  const net = hostNet;
-  hostNet = null;
-  if (!net) return;
-  try {
-    void Promise.resolve(net.leave()).catch(() => {});
-  } catch {
-    // ignore
-  }
-}
-
-function teardownGuestNet(): void {
-  const net = guestNet;
-  guestNet = null;
+function teardownPeerNet(): void {
+  const net = peerNet;
+  peerNet = null;
   if (!net) return;
   try {
     void Promise.resolve(net.leave()).catch(() => {});
@@ -298,12 +262,11 @@ function teardownGuestNet(): void {
 
 /** Tears down any room + net UI state without touching the current screen/session. */
 export function resetNetState(): void {
-  hostToken += 1;
-  guestToken += 1;
-  pendingGuestRun = null;
+  netToken += 1;
+  pendingPeerRun = null;
   clearPartySyncTimer();
-  teardownHostNet();
-  teardownGuestNet();
+  teardownPeerNet();
+  syncRoomToUrl(null);
   qrToken += 1;
   qrLink = null;
   setQrDataUrl(null);
@@ -335,29 +298,81 @@ function localPartySpec(): { label: string; penguins: { name: string; colorIndex
   return { label: penguins[0]?.name ?? "Penguin", penguins };
 }
 
-/** Landing "Create room": opens a room as host and enters the net lobby. */
-export async function createRoom(): Promise<boolean> {
+async function openPeerRoom(
+  kind: "create" | "join" | "resume",
+  roomId: string | undefined,
+  resume?: {
+    clientId: string;
+    joinedAt: number;
+    resumeToken: string;
+    label: string;
+    penguins: { name: string; colorIndex: number }[];
+  },
+): Promise<boolean> {
   if (netBusy() !== "idle" || netMode() !== "local") return false;
   setNetJoinError(null);
   setConnectionIssue(null);
   setSystemModal(null);
-  setNetBusy("creating");
-  const token = ++hostToken;
-  const { label, penguins } = localPartySpec();
+  setNetBusy(kind === "create" ? "creating" : "joining");
+  const token = ++netToken;
+  pendingPeerRun = null;
+
+  const local = localPartySpec();
+  const label = resume?.label ?? local.label;
+  const penguins = resume?.penguins ?? local.penguins;
+  if (resume) {
+    // Restore the party that belonged to the room (including extra local penguins).
+    replaceParty(resume.penguins);
+  }
+
   try {
-    const net = await createHostNet({
+    const net = await createPeerNet({
+      mode: kind,
+      roomId,
       label,
       penguins,
-      onLobbyChange: handleHostLobbyChange,
-      onPeerLeftDuringRun: handleHostPeerLeftDuringRun,
-      onPeerResumed: handleHostPeerResumed,
-      onGuestRequestLobby: () => {
-        handleGuestRequestedLobby();
+      clientId: resume?.clientId,
+      joinedAt: resume?.joinedAt,
+      resumeToken: resume?.resumeToken,
+      savedRun: kind === "resume" && roomId ? loadSavedPeerRun(roomId) : null,
+      onLobbyChange: (view) => {
+        if (token !== netToken) return;
+        if (view.status === "connected") setConnectionIssue(null);
+        applyPeerLobby(view);
       },
-      onError: handleHostError,
+      onRejected: (reason, detail) => {
+        if (token !== netToken) return;
+        handlePeerRejected(reason, detail);
+      },
+      onRunEnter: (ctx) => {
+        if (token !== netToken) return;
+        enterPeerRun(ctx);
+      },
+      onLeaderChanged: (ctx) => {
+        if (token !== netToken) return;
+        if (peerNet) session.handleLeaderChanged(ctx);
+      },
+      onPeerLeftDuringRun: (clientId, penguinIds) => {
+        if (token !== netToken) return;
+        session.handlePeerLeftDuringRun(clientId, penguinIds);
+      },
+      onPeerResumed: (clientId, penguinIds) => {
+        if (token !== netToken) return;
+        session.handlePeerResumed(clientId, penguinIds);
+      },
+      onToLobby: () => {
+        if (token !== netToken) return;
+        handlePeerToLobby();
+      },
+      onCountdownComplete: () => {
+        if (token !== netToken) return;
+        handleCountdownComplete();
+      },
+      onConnectionIssue: (status) => {
+        if (token === netToken) setConnectionIssue(status);
+      },
     });
-    if (token !== hostToken) {
-      // Cancelled / reset while connecting.
+    if (token !== netToken) {
       try {
         void Promise.resolve(net.leave()).catch(() => {});
       } catch {
@@ -365,26 +380,48 @@ export async function createRoom(): Promise<boolean> {
       }
       return false;
     }
-    hostNet = net;
-    guestNet = null;
-    setNetMode("host");
+    peerNet = net;
+    setNetMode("peer");
+    syncRoomToUrl(net.roomId);
     setNetBusy("idle");
-    applyHostLobby(net.getLobby());
+    applyPeerLobby(net.getLobby());
     audioBridge.playUiSfx("ui_confirm");
-    setScreen("lobby");
+
+    const pending = pendingPeerRun;
+    pendingPeerRun = null;
+    if (pending) {
+      enterPeerRun(pending);
+    } else {
+      setScreen("lobby");
+    }
+    try {
+      applyPeerLobby(net.getLobby());
+    } catch {
+      // ignore
+    }
     return true;
   } catch (error) {
-    if (token === hostToken) {
+    if (token === netToken) {
       setNetBusy("idle");
       setNetMode("local");
+      setNetLobby(null);
       setScreen("landing");
-      setSystemModal(createFailedModal(errorMessage(error)));
+      setSystemModal(
+        kind === "create"
+          ? createFailedModal(errorMessage(error))
+          : rejectModal("error", errorMessage(error)),
+      );
     }
     return false;
   }
 }
 
-/** Landing "Join": validates the code, joins as guest and enters the net lobby. */
+/** Landing "Create room": opens a new hostless P2P room and enters the lobby. */
+export async function createRoom(): Promise<boolean> {
+  return openPeerRoom("create", undefined);
+}
+
+/** Landing "Join": validates the code and joins the hostless P2P room. */
 export async function joinRoom(rawCode: string): Promise<boolean> {
   if (netBusy() !== "idle" || netMode() !== "local") return false;
   const problem = joinCodeError(rawCode);
@@ -393,76 +430,30 @@ export async function joinRoom(rawCode: string): Promise<boolean> {
     setNetJoinError(problem);
     return false;
   }
-  setNetJoinError(null);
-  setConnectionIssue(null);
-  setSystemModal(null);
-  setNetBusy("joining");
-  const token = ++guestToken;
-  pendingGuestRun = null;
-  const { label, penguins } = localPartySpec();
-  try {
-    const net = await joinGuestNet({
-      roomId: code,
-      label,
-      penguins,
-      onLobbyChange: (view) => {
-        if (token !== guestToken) return;
-        handleGuestLobbyChange(view);
-      },
-      onRejected: (reason, detail) => {
-        if (token !== guestToken) return;
-        handleGuestRejected(reason as RejectReason, detail);
-      },
-      onRunStart: (state) => {
-        if (token !== guestToken) return;
-        handleGuestRunStart(state);
-      },
-      onToLobby: (roster) => {
-        if (token !== guestToken) return;
-        handleGuestToLobby(roster);
-      },
-      onHostLeft: () => {
-        if (token !== guestToken) return;
-        handleHostLeft();
-      },
-      onConnectionIssue: (status) => {
-        if (token === guestToken) handleGuestConnectionIssue(status);
-      },
-    });
-    if (token !== guestToken) {
-      // Rejected / host-left / reset while joining.
-      try {
-        void Promise.resolve(net.leave()).catch(() => {});
-      } catch {
-        // ignore
-      }
-      return false;
-    }
-    guestNet = net;
-    hostNet = null;
-    setNetMode("guest");
-    setNetBusy("idle");
-    setScreen("lobby");
-    try {
-      applyGuestLobby(net.getLobby());
-    } catch {
-      // Lobby updates will arrive through onLobbyChange.
-    }
-    audioBridge.playUiSfx("ui_confirm");
-    const pending = pendingGuestRun;
-    pendingGuestRun = null;
-    if (pending) enterGuestRun(pending);
-    return true;
-  } catch (error) {
-    if (token === guestToken) {
-      setNetBusy("idle");
-      setNetMode("local");
-      setNetLobby(null);
-      setScreen("landing");
-      setSystemModal(rejectModal("error", errorMessage(error)));
-    }
+  return openPeerRoom("join", code);
+}
+
+/** Boot hook: silently reconnect to the room this tab was in before a page reload. */
+export async function resumeActiveRoom(): Promise<boolean> {
+  if (netBusy() !== "idle" || netMode() !== "local") return false;
+  if (screen() !== "landing") return false;
+  const saved = loadActivePeerSession();
+  if (!saved) return false;
+  // A fresh invite link in the same mobile tab must win over leftover
+  // sessionStorage from an older room (incognito/new tab has none, which hid this).
+  const invitedRoom = parseRoomFromSearch();
+  if (invitedRoom && invitedRoom !== saved.roomId) {
+    clearActivePeerSession();
+    clearSavedPeerRun(saved.roomId);
     return false;
   }
+  return openPeerRoom("resume", saved.roomId, {
+    clientId: saved.clientId,
+    joinedAt: saved.joinedAt,
+    resumeToken: saved.resumeToken,
+    label: saved.label,
+    penguins: saved.penguins,
+  });
 }
 
 function sanitizeRoomIdSafe(raw: string): string | null {
@@ -477,23 +468,17 @@ function sanitizeRoomIdSafe(raw: string): string | null {
 // Lobby actions
 // ---------------------------------------------------------------------------
 
-/** Pushes this device's (finalized) local party to the room; host or guest. */
 function pushLocalPartyToNet(): void {
-  if (!hostNet && !guestNet) return;
+  if (!peerNet) return;
   const { label, penguins } = localPartySpec();
   try {
-    if (hostNet) hostNet.setLocalParty(label, penguins);
-    else if (guestNet) guestNet.setLocalParty(label, penguins);
+    peerNet.setLocalParty(label, penguins);
   } catch {
     // Room already closed — nothing to sync.
   }
 }
 
-/**
- * Pushes this device's party (names + penguins) to the room. Solid store writes
- * (add/remove/rename) flush in a microtask, so the push is deferred one
- * microtask to read the settled party instead of the previous roster.
- */
+/** Pushes this device's party (names + penguins) to the room. */
 export function syncLocalParty(): void {
   clearPartySyncTimer();
   queueMicrotask(pushLocalPartyToNet);
@@ -501,7 +486,7 @@ export function syncLocalParty(): void {
 
 /** Debounced sync for live name typing; add/remove/blur call syncLocalParty() directly. */
 export function schedulePartySync(): void {
-  if (!hostNet && !guestNet) return;
+  if (!peerNet) return;
   clearPartySyncTimer();
   partySyncTimer = setTimeout(() => {
     partySyncTimer = null;
@@ -509,24 +494,26 @@ export function schedulePartySync(): void {
   }, 220);
 }
 
-function handleGuestRequestedLobby(): void {
-  if (!hostNet) return;
-  if (screen() === "lobby") return;
-  if (session.state?.phase === "results") hostBackToLobby();
+/** Lobby ready/start vote toggle (checkmark on this device's card). */
+export function setOnlineReady(ready: boolean): void {
+  if (netMode() !== "peer" || !peerNet) return;
+  try {
+    peerNet.setReady(ready);
+  } catch {
+    // room gone
+  }
 }
 
-/** Host: starts a run for every device in the room (also used by "Play again"). */
-export async function hostStartRun(): Promise<boolean> {
-  if (!hostNet || netMode() !== "host") return false;
-  // Make sure the latest local names are in the roster before the ids are frozen.
+/** Any peer: starts a run for everyone in the room (countdown completion / "Play again"). */
+export async function startOnlineRun(): Promise<boolean> {
+  if (!peerNet || netMode() !== "peer") return false;
   syncLocalParty();
-  // Let the deferred party push (and Solid's store flush) land first.
   await Promise.resolve();
   await Promise.resolve();
-  if (!hostNet || netMode() !== "host") return false;
+  if (!peerNet || netMode() !== "peer") return false;
   let runPlayers: { id: number; peerId: string; name: string; colorIndex: number }[] = [];
   try {
-    runPlayers = hostNet.getRunPlayers();
+    runPlayers = peerNet.getRunPlayers();
   } catch {
     runPlayers = [];
   }
@@ -536,55 +523,34 @@ export async function hostStartRun(): Promise<boolean> {
     colorIndex: player.colorIndex,
   }));
   const state = createRun({ players });
-  session.startHostRun(state, hostNet);
+  session.startLeaderRun(state, peerNet);
   setLobbyRequested(false);
   audioBridge.playUiSfx("ui_confirm");
   setScreen("game");
   return true;
 }
 
-/** Host: ends the current run for everyone and returns the room to the lobby. */
-export function hostBackToLobby(): void {
-  const net = hostNet;
-  if (!net) {
-    session.quit();
-    setScreen("lobby");
-    return;
+/** Any peer, after results: ask the room to return to the lobby (same room). */
+export function returnToLobby(): void {
+  const net = peerNet;
+  if (netMode() === "peer" && net && net.getRunMeta()) {
+    net.requestLobby();
   }
-  try {
-    net.sendToLobby(session.state ?? undefined);
-  } catch {
-    // ignore
-  }
-  session.quit();
-  setLobbyRequested(false);
-  setScreen("lobby");
-  try {
-    applyHostLobby(net.getLobby());
-  } catch {
-    // ignore
+  // Normally PeerNet's onToLobby callback already switched this page; the
+  // fallback guarantees the local UI leaves the run even if the callback was missed.
+  if (screen() !== "lobby") {
+    handlePeerToLobby();
   }
 }
 
-/** Local or host: "Quit to lobby" from the pause modal (host ends the run for all). */
+/** Local mode: quit the run to the lobby. Online: leave the room to the title. */
 export function quitRunToLobby(): void {
-  if (netMode() === "host" && hostNet) {
-    hostBackToLobby();
+  if (netMode() === "peer") {
+    leaveRoomToLanding();
     return;
   }
   session.quit();
   setScreen("lobby");
-}
-
-/** Guest, from the results overlay: ask the host to bring the room back to the lobby. */
-export function requestLobbyFromGuest(): void {
-  if (!guestNet || netMode() !== "guest") return;
-  setLobbyRequested(true);
-  try {
-    guestNet.requestLobby();
-  } catch {
-    // ignore
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -607,7 +573,7 @@ export function netStatusText(
   remoteCount: number,
 ): string {
   return netStatusLine({
-    role: lobby.role,
+    role: "peer",
     status: lobby.status,
     deviceCount: lobby.devices.length,
     penguinCount: localCount + remoteCount,
@@ -629,11 +595,17 @@ export function getNetInfo(): DebugNetInfo | null {
     link: lobby.link,
     status: lobby.status,
     selfPeerId: lobby.selfPeerId,
-    hostPeerId: lobby.hostPeerId,
+    leaderId: lobby.leaderId,
+    leaderEpoch: lobby.leaderEpoch,
     error: lobby.error,
     statusLine: netStatusText(lobby, own, remote),
     totalPenguins: lobby.devices.reduce((sum, device) => sum + device.penguins.length, 0),
     qrReady: lobby.qrDataUrl !== null,
+    gameInProgress: lobby.gameInProgress,
+    selfReady: lobby.selfReady,
+    readyCount: lobby.readyCount,
+    requiredReady: lobby.requiredReady,
+    countdownRemainingMs: lobby.countdownRemainingMs,
     devices: lobby.devices.map((device) => ({
       ...device,
       penguins: device.penguins.map((penguin) => ({ ...penguin })),
@@ -649,3 +621,6 @@ export function clearJoinError(): void {
 export function setJoinError(message: string | null): void {
   setNetJoinError(message);
 }
+
+// Re-exported so callers/tests can clear persisted resume data explicitly.
+export { clearActivePeerSession, clearSavedPeerRun };

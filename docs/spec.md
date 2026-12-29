@@ -22,12 +22,20 @@ A single playable slice, playable solo and co-op up to 6 penguins (mixed local +
 least one on a phone, at least one over WebRTC from a second device) via the public link/QR;
 results return to the lobby; deploy + PR preview pipelines work.
 
-Out of scope: mid-run join, host migration, prediction/rollback, matchmaking, accounts,
-persistence, per-player-count difficulty scaling, item rarity/levels.
+Out of scope: new mid-run joiners who were not in the run, prediction/rollback, matchmaking,
+accounts, cross-run persistence, per-player-count difficulty scaling, item rarity/levels.
+
+> **Revision (post playtest):** multiplayer is now **hostless peer-to-peer** — equal peers,
+> temporary simulation leader with automatic failover, full-state replication and reload resume.
+> Lobby start is a ready vote: at least half the players/penguins are ready (every local penguin
+> counts and shows ✓), then a 5 s countdown starts the run and cancels if support drops. Joining or refreshing during an active
+> run waits in the lobby with a “Game in progress” status until the run returns everyone to
+> lobby. See [`mp-contract.md`](mp-contract.md) for the current protocol. “Host” below means the
+> temporary simulation leader of the current run; any peer can start/return to lobby.
 
 ---
 
-## 2. Run state machine (host-authoritative)
+## 2. Run state machine (hostless P2P; temporary simulation leader)
 
 ```
 BOOT → LANDING → LOBBY → [leg 1..3: FIELD → IGLOO_INTERIOR → (collapse) ] → BOSS → RESULTS → LOBBY
@@ -36,11 +44,11 @@ BOOT → LANDING → LOBBY → [leg 1..3: FIELD → IGLOO_INTERIOR → (collapse
 
 | Phase            | Enter when                                                                         | Leave when                                                                                                               |
 | ---------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `lobby`          | Room joined / after results                                                        | Host presses **Start run** (≥ 1 penguin, room ≤ 6)                                                                       |
+| `lobby`          | Room joined / after results                                                        | Any peer presses **Start run** (≥ 1 penguin, room ≤ 6)                                                                   |
 | `field`          | Leg 1..3 starts: party placed at leg start (wreck / origin); leg generated         | All **mobile** penguins stand in the igloo door zone → `igloo_interior`                                                  |
 | `igloo_interior` | All penguins placed in the room; fainted ones get `frostbite` for next leg         | Exit fires: all in exit zone (instant), or strict majority stays in the exit zone for 10 continuous seconds → next phase |
 | `boss`           | After `igloo_interior` of leg 3 exits: igloo 3 collapses, boss erupts at the wreck | Boss HP ≤ 0 → `results(victory)`; no active penguin → `results(wiped)`                                                   |
-| `results`        | Victory or wipe                                                                    | Host/any → back to `lobby` (same room, new run)                                                                          |
+| `results`        | Victory or wipe                                                                    | Any peer → back to `lobby` (same room, new run)                                                                          |
 
 - During `field`, any tick with **zero active penguins** (all downed / frozen solid / disconnected)
   → `results(wiped)`.
@@ -267,36 +275,31 @@ Boss (arena radius 12): immune to knockback; chill at half effect.
 
 ## 6. Networking and protocol
 
-- **Transport:** Trystero 0.27 (`joinRoom({appId: 'woyken/project-icicle-break', use: [roles(...)], maxUsers: 6}, roomId)`).
-  Host configures `roles({selfAsAdmin: true})`; guests `use: [roles()]`. Room id/invite comes from
-  `room.getSelf()`; the join link is `https://<pages-url>/?room=<roomId>` and its QR is rendered
-  with `qrcode`. Open rooms (no password).
-- **Topology:** mesh under the hood, but gameplay uses host↔guest traffic only (input to host,
-  snapshots to everyone). Guest↔guest traffic is unused.
-- **Rates:** sim 30 Hz; snapshots 15 Hz; guest inputs 20 Hz (and on change) with `seq` numbers;
-  snapshot interpolation delay 120 ms on guests (render `now − 120 ms` by lerping matching entity
-  ids between the two surrounding snapshots; extrapolation max 50 ms).
-- **Actions (Trystero `makeAction`):**
-  - `hello` (JSON, guest → host): display name, local penguin count, optional resume token.
-  - `welcome` (JSON, host → guest): penguin ids, party roster, current phase + full leg layout or
-    full state (late/resumed join).
-  - `input` (binary, guest → host, 20 Hz): per local penguin `{seq u16, moveX i8, moveY i8, interact u8}`.
-  - `snapshot` (binary, host → all, 15 Hz): header `{tick u32, phase u8, eventCount}`; then penguins
-    (id, x, y, heat, state, flags, facing, carrying/carried, attack cooldowns*, equipped item ids*),
-    enemies (id, type, x, y, hp, state, flags), projectiles (id, kind, x, y, dir/owner), ground items
-    and motes (id, item def, x, y, owner), boss (hp, state, timers), weather multipliers; then
-    one-shot events `{eventId u32, type u8, a i16, b i16}` (sound/FX cues: throw, hit, pickup, chest,
-    timer tick, collapse, roar, etc.). Positions quantised to 1/64 tile as int32.
-    (*Static data — offers, equipped items, player names — can be sent only on change via a small
-    `party` JSON action; exact binary layout is defined in `src/net/protocol.ts` during M3.)
-  - `legLayout` / `phaseEvent` (JSON, host → all, on phase change): interior offers, chest state,
-    leg layout (igloo, fires, shelters, obstacles, seed), countdown, collapse, boss intro, results.
-- **Reliability:** Trystero data channels are ordered/reliable; snapshots simply keep the newest.
-  Events are id-ed so guests never replay a one-shot.
-- **Host on a device with local penguins** reads its own input directly each tick.
-- **Edge cases:** host leaves (peer leave / timeout) → guests see "Host left the game" → landing.
-  7th joiner → host rejects with `room-full` → "Room is full (6 penguins)". Room stays alive
-  across runs; after results any player can return the room to `lobby`.
+> Current implementation is hostless P2P; full details live in [`mp-contract.md`](mp-contract.md).
+> Summary: no `roles` plugin and no host suffix; every peer joins the same plain room id and
+> shares roster records. A temporary
+> simulation leader runs the 30 Hz sim and broadcasts 15 Hz snapshots; all peers replicate the
+> full authoritative RunState (~350 ms) and the leader keeps followers' 20 Hz inputs + events.
+> If the leader drops, a remaining peer increments the leadership epoch and takes over. Every
+> page saves its active room/party/latest run so a reload rejoins automatically and resumes its
+> penguins mid-run; leaving peer penguins become disconnected. Capacity/room-full and
+> in-progress rules are unchanged. Any peer can start a run or return the room to lobby.
+
+- **Transport:** Trystero 0.27 (`joinRoom({appId: 'woyken/project-icicle-break', maxUsers: 6}, roomId)`).
+  Plain room id/invite (`/?room=<roomId>`), QR via `qrcode`, open rooms (no password).
+- **Topology:** WebRTC mesh; gameplay traffic goes to/from the temporary simulation leader
+  (input to leader, snapshots/replicated full state to all peers), while lobby presence/roster
+  is peer-to-peer across all devices.
+- **Rates:** sim 30 Hz; snapshots 15 Hz; follower inputs 20 Hz (and on change) with `seq`
+  numbers; snapshot interpolation delay 120 ms (extrapolation max 50 ms); full-state `sync`
+  every ~350 ms.
+- **Actions:** `hello`/`deny`/`phase`/`sync`/`state-request` JSON and `snapshot`/`input`
+  binary (exact shapes in `src/net/peerSession.ts` and `src/net/protocol.ts`).
+- **Reliability:** Trystero data channels are ordered/reliable; snapshots keep the newest;
+  events are id-ed so followers never replay a one-shot.
+- **Edge cases:** leader leaves/reloads/freezes → automatic epoch takeover, run continues;
+  reloaded peer rejoins/resumes; 7th penguin → `room-full` modal; new mid-run joiner →
+  `in-progress` modal; any peer can return everyone to lobby after results.
 
 ---
 
@@ -415,14 +418,14 @@ and `net/codec` (heavy coverage on heat, frostbite, thaw/carry, offers, exit tim
 
 ## 12. Milestones and exit checks
 
-| #         | Deliverable                                                                                                                                                                                                                                                  | Exit check (numbers, not vibes)                                                                                                                                         |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **M0** ✅ | Vite+ + Solid 2 scaffold, placeholder game canvas, CI, Pages deploy, PR preview workflow (done 2026-12-29; `vite-plus` is a project devDependency and `base: "./"` serves root, previews and local preview from one build)                                   | CI green on a PR; preview URL loads; production URL loads after merge; preview removed after close.                                                                     |
-| **M1**    | Single-device run loop with placeholder art: procedural legs, movement, camera, snowball, Snow Fleas, heat drain + radial storm + cold stages, campfires/shelters, igloo interior (offers, chest, exit timer, collapse), 3 legs, boss, results, lobby start. | Automated sim test plays a full run from seed to `results(victory)` without crashing; heat math unit tests match the formulas; a human completes a run in **8–12 min**. |
-| **M2**    | Depth & juice: all 18 items + 4 weapons + 3 set bonuses, Heat Thief + Heat Motes, Shaman, chests, downed/thaw/carry/frostbite, indicators, whirl of weather/FX (aurora, snow, wind, collapse, roar), audio pass 1.                                           | Unit tests for every item effect, set bonus, frostbite, thaw/carry, offers/swap, chest, exit timer; every SFX trigger fires once (event test).                          |
-| **M3**    | Multiplayer + mobile: lobby, link + QR, Trystero host/guest, binary snapshots + interpolation, local multi-controller + split view, touch controls (landscape), room cap 6, disconnect/rejoin/kick, host-left, Playwright 2-context smoke.                   | 2 browser contexts join and finish a leg in CI smoke; manual: 1 phone + 1 PC play a full run; 7th joiner rejected; host-leave modal appears.                            |
-| **M4**    | Balance, performance, playtest fixes, docs; optional Blender sprite-sheet art pass if approved.                                                                                                                                                              | 60 fps guest / ≥ 30 fps host on a mid phone; full run 8–12 min with 1 and with 4+ players; no console errors in e2e.                                                    |
-| **M5**    | Art pass: Blender low-poly models → isometric sprite sheets (8 facings, stepped animation) replacing placeholders; final audio mix.                                                                                                                          | Visual review by owner; no placeholder sprites left in the main path.                                                                                                   |
+| #         | Deliverable                                                                                                                                                                                                                                                          | Exit check (numbers, not vibes)                                                                                                                                         |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **M0** ✅ | Vite+ + Solid 2 scaffold, placeholder game canvas, CI, Pages deploy, PR preview workflow (done 2026-12-29; `vite-plus` is a project devDependency and `base: "./"` serves root, previews and local preview from one build)                                           | CI green on a PR; preview URL loads; production URL loads after merge; preview removed after close.                                                                     |
+| **M1**    | Single-device run loop with placeholder art: procedural legs, movement, camera, snowball, Snow Fleas, heat drain + radial storm + cold stages, campfires/shelters, igloo interior (offers, chest, exit timer, collapse), 3 legs, boss, results, lobby start.         | Automated sim test plays a full run from seed to `results(victory)` without crashing; heat math unit tests match the formulas; a human completes a run in **8–12 min**. |
+| **M2**    | Depth & juice: all 18 items + 4 weapons + 3 set bonuses, Heat Thief + Heat Motes, Shaman, chests, downed/thaw/carry/frostbite, indicators, whirl of weather/FX (aurora, snow, wind, collapse, roar), audio pass 1.                                                   | Unit tests for every item effect, set bonus, frostbite, thaw/carry, offers/swap, chest, exit timer; every SFX trigger fires once (event test).                          |
+| **M3**    | Multiplayer + mobile: lobby, link + QR, Trystero hostless P2P with temporary leader + failover, full-state replication + reload resume, binary snapshots + interpolation, touch controls (landscape), room cap 6, disconnect/rejoin, Playwright multi-context smoke. | Browser contexts join and run a full run in CI; manual: 2 phones play; 7th joiner rejected; leader reload/drop resumes without losing the run.                          |
+| **M4**    | Balance, performance, playtest fixes, docs; optional Blender sprite-sheet art pass if approved.                                                                                                                                                                      | 60 fps guest / ≥ 30 fps host on a mid phone; full run 8–12 min with 1 and with 4+ players; no console errors in e2e.                                                    |
+| **M5**    | Art pass: Blender low-poly models → isometric sprite sheets (8 facings, stepped animation) replacing placeholders; final audio mix.                                                                                                                                  | Visual review by owner; no placeholder sprites left in the main path.                                                                                                   |
 
 ---
 

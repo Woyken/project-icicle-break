@@ -19,14 +19,13 @@ import {
   groupRoster,
   netStatusLine,
   partyCapacity,
-  waitingHintForGuest,
-  type RosterDeviceLike,
+  type RosterPenguinLike,
 } from "../state/netHelpers";
 import {
-  hostStartRun,
   leaveRoomToLanding,
   netLobby,
   schedulePartySync,
+  setOnlineReady,
   syncLocalParty,
   type NetLobbyState,
 } from "../state/netState";
@@ -38,6 +37,8 @@ import Sprite from "./Sprite";
 interface PartyCardProps {
   member: PartyMember;
   index: number;
+  /** Ready-vote checkmark for this penguin (online lobby). */
+  ready?: boolean;
   /** Net-mode hooks (local lobby omits them and keeps the original behaviour). */
   onRename?: (index: number, value: string) => void;
   onCommit?: (index: number) => void;
@@ -64,11 +65,20 @@ function PartyCard(props: PartyCardProps) {
     playUiSfx("ui_move");
   };
   return (
-    <li class="party-card" style={{ "--accent": colorHex(props.member.colorIndex) }}>
+    <li
+      class="party-card"
+      data-testid="player-card"
+      style={{ "--accent": colorHex(props.member.colorIndex) }}
+    >
       <div class="party-portrait" aria-hidden="true">
         <span class="party-portrait-glow" />
         <Sprite path="sprites/penguin/penguin_idle_0.png" fallback="🐧" class="party-penguin" />
         <span class="party-tag">{playerTag(props.index)}</span>
+        <Show when={props.ready}>
+          <span class="party-ready" data-testid="ready-badge" title="Ready">
+            ✓
+          </span>
+        </Show>
       </div>
       <div class="party-info">
         <label class="field-label party-label" for={inputId()}>
@@ -255,86 +265,42 @@ function LocalLobbyBody(props: {
 }
 
 // ---------------------------------------------------------------------------
-// Online lobby body (host / guest)
+// Online lobby body (hostless peers — one flat group of separate players)
 // ---------------------------------------------------------------------------
 
-function RemoteDeviceGroup(props: { device: RosterDeviceLike }) {
-  return (
-    <li class="device-group remote" data-testid="device-remote">
-      <div class="device-head">
-        <span class={["device-badge", props.device.isHost ? "host" : "guest"]}>
-          {props.device.isHost ? "Host" : "Guest"}
-        </span>
-        <span class="device-label">{props.device.label}</span>
-        <span class="device-meta">
-          <i class={["device-dot", { online: props.device.connected }]} aria-hidden="true" />
-          {props.device.connected ? "online" : "offline"} · {props.device.penguins.length}{" "}
-          {props.device.penguins.length === 1 ? "penguin" : "penguins"}
-        </span>
-      </div>
-      <ul class="device-penguins">
-        <For each={props.device.penguins}>
-          {(penguin, index) => (
-            <li class="party-card remote" style={{ "--accent": colorHex(penguin.colorIndex) }}>
-              <div class="party-portrait" aria-hidden="true">
-                <span class="party-portrait-glow" />
-                <Sprite
-                  path="sprites/penguin/penguin_idle_0.png"
-                  fallback="🐧"
-                  class="party-penguin"
-                />
-                <span class="party-tag">{props.device.isHost ? "HOST" : "GUEST"}</span>
-              </div>
-              <div class="party-info">
-                <span class="field-label party-label">Remote penguin</span>
-                <span class="party-name-static" data-testid="remote-penguin-name">
-                  {penguin.name || `Penguin ${index() + 1}`}
-                </span>
-                <p class="party-controls">
-                  {penguin.penguinId !== null && penguin.penguinId !== undefined
-                    ? `Seat ${penguin.penguinId} · played on ${props.device.label}`
-                    : `Played on ${props.device.label}`}
-                </p>
-              </div>
-            </li>
-          )}
-        </For>
-      </ul>
-    </li>
-  );
+interface FlatPlayerRow {
+  key: string;
+  penguin: RosterPenguinLike;
+  ready: boolean;
+  localIndex: number | null;
+  globalIndex: number;
 }
 
-function OwnDeviceGroup(props: { isHost: boolean; displayName: string }) {
+function RemotePlayerCard(props: { penguin: RosterPenguinLike; index: number; ready: boolean }) {
   return (
-    <li class="device-group own" data-testid="device-own">
-      <div class="device-head">
-        <span class={["device-badge", props.isHost ? "host" : "guest", "own"]}>
-          {props.isHost ? "Host · You" : "Guest · You"}
-        </span>
-        <span class="device-label">{props.displayName}'s device</span>
-        <span class="device-meta">
-          <i class="device-dot online" aria-hidden="true" />
-          {party.length} local {party.length === 1 ? "penguin" : "penguins"}
-        </span>
+    <li
+      class="party-card remote player-card"
+      data-testid="player-card"
+      data-remote="true"
+      style={{ "--accent": colorHex(props.penguin.colorIndex) }}
+    >
+      <div class="party-portrait" aria-hidden="true">
+        <span class="party-portrait-glow" />
+        <Sprite path="sprites/penguin/penguin_idle_0.png" fallback="🐧" class="party-penguin" />
+        <span class="party-tag">{`P${props.index + 1}`}</span>
+        <Show when={props.ready}>
+          <span class="party-ready" data-testid="ready-badge" title="Ready">
+            ✓
+          </span>
+        </Show>
       </div>
-      <ul class="device-penguins">
-        <For each={party}>
-          {(member, index) => (
-            <PartyCard
-              member={member}
-              index={index()}
-              onRename={() => schedulePartySync()}
-              onCommit={() => syncLocalParty()}
-              onRemove={(i) => {
-                if (removeLocalPenguin(i)) {
-                  playUiSfx("ui_move");
-                  syncLocalParty();
-                }
-              }}
-            />
-          )}
-        </For>
-      </ul>
+      <div class="party-info">
+        <span class="field-label party-label">Player {props.index + 1}</span>
+        <span class="party-name-static" data-testid="remote-penguin-name">
+          {props.penguin.name || `Penguin ${props.index + 1}`}
+        </span>
+        <p class="party-controls">Remote player</p>
+      </div>
     </li>
   );
 }
@@ -348,46 +314,111 @@ function NetLobbyBody(props: {
 }) {
   const groups = createMemo(() => groupRoster(props.lobby.devices, props.lobby.selfPeerId));
   const capacity = createMemo(() => partyCapacity(party.length, groups().remotePenguins));
-  const isHost = () => props.lobby.role === "host";
   const hasOwnDevice = () => props.lobby.devices.some((d) => d.peerId === props.lobby.selfPeerId);
-  const ownLabel = () => party[0]?.name.trim() || defaultMemberName(0);
+  const selfReady = () => props.lobby.selfReady;
   const statusText = createMemo(() =>
     netStatusLine({
-      role: props.lobby.role,
+      role: "peer",
       status: props.lobby.status,
       deviceCount: props.lobby.devices.length,
       penguinCount: capacity().total,
       error: props.lobby.error,
     }),
   );
-  const startEnabled = () => canHostStart(props.lobby.role, capacity().total, props.lobby.status);
+  const gameInProgress = () => props.lobby.gameInProgress;
+  const countdownSeconds = () => {
+    const ms = props.lobby.countdownRemainingMs;
+    return ms === null ? null : Math.max(0, Math.ceil(ms / 1000));
+  };
+  const startEnabled = () =>
+    !gameInProgress() && canHostStart("peer", capacity().total, props.lobby.status);
   const totalLabel = () =>
     `${capacity().total === 1 ? "solo penguin" : `${capacity().total} penguins`}`;
+
+  const flatPlayers = createMemo<FlatPlayerRow[]>(() => {
+    const rows: FlatPlayerRow[] = [];
+    let localIndex = 0;
+    let globalIndex = 0;
+    for (const device of props.lobby.devices) {
+      const isLocal = device.peerId === props.lobby.selfPeerId;
+      for (const penguin of device.penguins) {
+        rows.push({
+          key: `${device.peerId}:${penguin.penguinId ?? globalIndex}`,
+          penguin,
+          ready: isLocal ? selfReady() : penguin.ready === true,
+          localIndex: isLocal ? localIndex : null,
+          globalIndex,
+        });
+        if (isLocal) localIndex += 1;
+        globalIndex += 1;
+      }
+    }
+    return rows;
+  });
 
   return (
     <div class="net-lobby-grid">
       <section class="pixel-panel party-panel" aria-labelledby="party-title">
         <header class="panel-head">
           <h2 id="party-title" class="panel-title">
-            Party
+            Players
           </h2>
           <span class="chip">
             {capacity().total} / {MAX_PARTY} penguins
           </span>
         </header>
         <ul class="party-list net-party-list">
-          <For each={props.lobby.devices}>
-            {(device) => (
+          <For each={flatPlayers()}>
+            {(row) => (
               <Show
-                when={device.peerId === props.lobby.selfPeerId}
-                fallback={<RemoteDeviceGroup device={device} />}
+                when={row.localIndex !== null}
+                fallback={
+                  <RemotePlayerCard
+                    penguin={row.penguin}
+                    index={row.globalIndex}
+                    ready={row.ready}
+                  />
+                }
               >
-                <OwnDeviceGroup isHost={device.isHost} displayName={ownLabel()} />
+                <PartyCard
+                  member={
+                    party[row.localIndex!] ?? {
+                      name: row.penguin.name,
+                      colorIndex: row.penguin.colorIndex,
+                    }
+                  }
+                  index={row.localIndex!}
+                  ready={row.ready}
+                  onRename={() => schedulePartySync()}
+                  onCommit={() => syncLocalParty()}
+                  onRemove={(i) => {
+                    if (removeLocalPenguin(i)) {
+                      playUiSfx("ui_move");
+                      syncLocalParty();
+                    }
+                  }}
+                />
               </Show>
             )}
           </For>
           <Show when={!hasOwnDevice()}>
-            <OwnDeviceGroup isHost={isHost()} displayName={ownLabel()} />
+            <For each={party}>
+              {(member, index) => (
+                <PartyCard
+                  member={member}
+                  index={index()}
+                  ready={selfReady()}
+                  onRename={() => schedulePartySync()}
+                  onCommit={() => syncLocalParty()}
+                  onRemove={(i) => {
+                    if (removeLocalPenguin(i)) {
+                      playUiSfx("ui_move");
+                      syncLocalParty();
+                    }
+                  }}
+                />
+              )}
+            </For>
           </Show>
         </ul>
         <div class="party-add-row">
@@ -419,33 +450,46 @@ function NetLobbyBody(props: {
             3 snowfields · 3 igloos · 1 Big Frost
           </h2>
           <Show
-            when={isHost()}
+            when={gameInProgress()}
             fallback={
               <>
-                <p class="waiting-hint" data-testid="waiting-for-host" role="status">
-                  {waitingHintForGuest(props.lobby.status)}
+                <button
+                  type="button"
+                  class={["btn", "btn-primary", "btn-start", { "is-ready": selfReady() }]}
+                  data-testid="start-run"
+                  data-ready={selfReady() ? "true" : "false"}
+                  aria-pressed={selfReady() ? "true" : "false"}
+                  disabled={!startEnabled()}
+                  onClick={props.startNetRun}
+                >
+                  <span class="btn-glyph" aria-hidden="true">
+                    {selfReady() ? "✓" : "▶"}
+                  </span>
+                  {selfReady() ? "Ready" : "Start run"}
+                </button>
+                <p class="ready-status" data-testid="ready-status" role="status">
+                  {props.lobby.readyCount} / {props.lobby.totalPenguins} ready · need{" "}
+                  {props.lobby.requiredReady} to start
                 </p>
+                <Show when={countdownSeconds() !== null}>
+                  <p class="start-countdown" data-testid="start-countdown" role="status">
+                    Starting in {countdownSeconds()}…
+                  </p>
+                </Show>
                 <p class="launch-note">
-                  The host starts the run for everyone. Add local penguins or rename them while you
-                  wait.
+                  Press <strong>Start run</strong> to mark all your penguins ready · at least half
+                  the players (✓ checkmarks) must be ready · <kbd>Esc</kbd> / <kbd>P</kbd> pauses
+                  for you
                 </p>
               </>
             }
           >
-            <button
-              type="button"
-              class="btn btn-primary btn-start"
-              data-testid="start-run"
-              disabled={!startEnabled()}
-              onClick={props.startNetRun}
-            >
-              <span class="btn-glyph" aria-hidden="true">
-                ▶
-              </span>
-              Start run
-            </button>
+            <p class="waiting-hint game-in-progress" data-testid="game-in-progress" role="status">
+              Game in progress — waiting for it to end…
+            </p>
             <p class="launch-note">
-              Everyone in the room plays together · <kbd>Esc</kbd> / <kbd>P</kbd> pauses for you
+              You joined while a run is underway. You are still in the lobby and will join the next
+              run as soon as it ends.
             </p>
           </Show>
         </section>
@@ -514,12 +558,19 @@ export default function Lobby() {
 
   const startNetRun = () => {
     const lobby = netLobby();
-    if (!lobby || lobby.role !== "host") return;
+    if (
+      !lobby ||
+      lobby.status === "connecting" ||
+      lobby.status === "error" ||
+      lobby.gameInProgress
+    ) {
+      return;
+    }
     for (let i = 0; i < party.length; i++) commitPartyMemberName(i);
     syncLocalParty();
-    void hostStartRun().then((started) => {
-      if (started) playUiSfx("ui_confirm");
-    });
+    const nextReady = !lobby.selfReady;
+    setOnlineReady(nextReady);
+    playUiSfx(nextReady ? "ui_confirm" : "ui_move");
   };
 
   // Optional: pressing South (A) on an unassigned gamepad adds a local penguin.

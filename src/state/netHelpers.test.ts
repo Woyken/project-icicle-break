@@ -239,11 +239,14 @@ describe("lobby status copy", () => {
     ).toBe("Connection error: host gone");
   });
 
-  it("waiting hint + host start gating", () => {
+  it("waiting hint + start gating", () => {
     expect(waitingHintForGuest("connecting")).toContain("Connecting");
-    expect(waitingHintForGuest("connected")).toContain("Waiting for host");
-    expect(waitingHintForGuest()).toContain("Waiting for host");
+    expect(waitingHintForGuest("connected")).toContain("Waiting for the room");
+    expect(waitingHintForGuest()).toContain("Waiting for the room");
 
+    expect(canHostStart("peer", 1, "connected")).toBe(true);
+    expect(canHostStart("peer", 6, "connected")).toBe(true);
+    expect(canHostStart("peer", 0, "connected")).toBe(false);
     expect(canHostStart("host", 1, "hosting")).toBe(true);
     expect(canHostStart("host", 6, "connected")).toBe(true);
     expect(canHostStart("host", 0, "hosting")).toBe(false);
@@ -274,7 +277,7 @@ describe("system modals + connection banner", () => {
       expect(modal.message.length).toBeGreaterThan(10);
       expect(modal.leavesToLanding).toBe(true);
     }
-    expect(rejectModal("timeout").message).toContain("didn't answer in time");
+    expect(rejectModal("timeout").message).toContain("Couldn't reach anyone in that room");
     expect(rejectModal("error").message).toBe("Could not join room. Check the code and try again.");
     expect(rejectModal("error", "signalling unreachable").message).toBe(
       "Could not join room — signalling unreachable",

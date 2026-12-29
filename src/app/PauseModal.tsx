@@ -6,42 +6,33 @@ import { paused, session } from "../state/session";
 /**
  * Pause / quit system modal. Stepping stops, rendering + music keep going.
  *  - local: "Quit to lobby" ends the local run.
- *  - host (online room): "Quit to lobby" returns the whole room to the lobby.
- *  - guest (online room): local overlay only; "Leave room" returns to landing
- *    (the host's run keeps going without this device's penguins).
+ *  - online (peer-to-peer): pause is a local overlay only; "Leave room" returns
+ *    you to the title and the rest of the party keeps playing without your
+ *    penguins (rejoin via the room link to resume them if the run is active).
  */
 export default function PauseModal() {
-  const role = () => netMode();
-  const isGuest = () => role() === "guest";
-  const isHost = () => role() === "host";
+  const online = () => netMode() === "peer";
 
   const resume = () => {
     session.setPaused(false);
   };
 
   const quit = () => {
-    if (isGuest()) {
+    if (online()) {
       leaveRoomToLanding();
       return;
     }
     quitRunToLobby();
   };
 
-  const quitLabel = () => (isGuest() ? "Leave room" : "Quit to lobby");
+  const quitLabel = () => (online() ? "Leave room" : "Quit to lobby");
 
   const desktopHint = () => {
-    if (isGuest()) {
+    if (online()) {
       return (
         <>
-          <kbd>Esc</kbd> or <kbd>P</kbd> resumes · leaving returns you to the title and the host's
-          run keeps going
-        </>
-      );
-    }
-    if (isHost()) {
-      return (
-        <>
-          <kbd>Esc</kbd> or <kbd>P</kbd> resumes · quitting to the lobby ends the run for everyone
+          <kbd>Esc</kbd> or <kbd>P</kbd> resumes · pausing is just for you; leaving lets the rest of
+          the party keep playing
         </>
       );
     }
@@ -53,8 +44,9 @@ export default function PauseModal() {
   };
 
   const touchHint = () => {
-    if (isGuest()) return "Tap Resume to continue · leaving keeps the host's run going";
-    if (isHost()) return "Tap Resume to continue · quitting to the lobby ends the run for everyone";
+    if (online()) {
+      return "Tap Resume to continue · pausing is local; leaving keeps the party's run going";
+    }
     return "Tap Resume to continue · quitting ends this run";
   };
 
@@ -76,7 +68,7 @@ export default function PauseModal() {
             Paused
           </h2>
           <p class="modal-sub">
-            {isGuest()
+            {online()
               ? "Paused just for you — the storm keeps blowing for the rest of the party."
               : "The blizzard waits. Stretch your flippers."}
           </p>

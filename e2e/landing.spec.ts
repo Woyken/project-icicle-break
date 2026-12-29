@@ -25,9 +25,9 @@ test.describe("landing screen", () => {
     await expect(page.getByTestId("play-button")).toContainText("Play");
     // M3 online co-op is live: footer copy + the "Play online" panel (create / join).
     const landingFooter = page.locator(".landing-foot");
-    await expect(landingFooter).toContainText("Online co-op · live");
+    await expect(landingFooter).toContainText("Online co-op · peer-to-peer");
     await expect(landingFooter).toContainText(
-      "Create a room and share the link or QR — up to 6 penguins across devices, or play locally with up to six penguins on one device.",
+      "Create a room and share the link or QR — everyone connects as an equal peer, up to 6 penguins across devices, or play locally with up to six penguins on one device.",
     );
     await expect(page.locator(".build-note")).toHaveText("Blue-hour aurora · M3 preview");
     const onlinePanel = page.getByTestId("online-panel");

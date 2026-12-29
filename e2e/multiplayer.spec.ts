@@ -103,13 +103,13 @@ test.describe("online multiplayer (host + guest over local relay)", () => {
     });
     await waitForUi(
       guest.page,
-      "ui.netRole === 'guest' && ui.peerCount === 2 && ui.lobbyDevices.length === 2",
+      "ui.netRole === 'peer' && ui.peerCount === 2 && ui.lobbyDevices.length === 2",
       null,
       PEERS_TIMEOUT,
     );
     await waitForUi(
       host,
-      "ui.netRole === 'host' && ui.peerCount === 2 && ui.lobbyDevices.length === 2",
+      "ui.netRole === 'peer' && ui.peerCount === 2 && ui.lobbyDevices.length === 2",
       null,
       PEERS_TIMEOUT,
     );
@@ -122,6 +122,8 @@ test.describe("online multiplayer (host + guest over local relay)", () => {
     await waitForUi(
       host,
       "ui.screen === 'game' && ui.phase === 'field' && ui.leg === 1 && state.tick > 2",
+      null,
+      20_000,
     );
     await waitForUi(
       guest,
@@ -179,11 +181,10 @@ test.describe("online multiplayer (host + guest over local relay)", () => {
   }, testInfo) => {
     const link = await hostCreatesRoom(page, "Aurora");
 
-    // --- Host landing → online lobby: share panel + QR + effective room id.
+    // --- Create room → online lobby: share panel + QR + plain room id (no host suffix).
     const roomCode = (await page.getByTestId("room-code").innerText()).trim();
-    expect(roomCode).toMatch(/^[a-z0-9-]{4,32}~[0-9A-Za-z]{22}$/);
-    expect(roomCode).toHaveLength(31);
-    expect(roomCode.split("~")[0]).toHaveLength(8);
+    expect(roomCode).toMatch(/^[a-z0-9-]{4,32}$/);
+    expect(roomCode).toHaveLength(8);
     expect(link.endsWith(`?room=${encodeURIComponent(roomCode)}`)).toBe(true);
     await expect(page.getByTestId("room-link")).toHaveValue(link);
     await expect(page.getByTestId("copy-link")).toBeVisible();
@@ -195,27 +196,26 @@ test.describe("online multiplayer (host + guest over local relay)", () => {
         timeout: 15_000,
       })
       .toBeGreaterThan(0);
-    await expect(page.getByTestId("net-status")).toContainText("Hosting");
-    await expect(page.getByTestId("net-status")).toContainText("waiting for guests");
-    await expect(page.getByTestId("waiting-for-host")).toHaveCount(0);
+    await expect(page.getByTestId("net-status")).toContainText("Room open");
+    await expect(page.getByTestId("net-status")).toContainText("waiting for peers");
     await expect(page.getByTestId("start-run")).toBeEnabled();
     await expect(page.locator(".party-panel .chip")).toHaveText("1 / 6 penguins");
     await expect(page.locator(".net-lobby-grid")).toBeVisible();
     await expectNoHorizontalOverflow(page, "host online lobby");
 
     const hostUi = await getUi(page);
-    expect(hostUi.netRole).toBe("host");
+    expect(hostUi.netRole).toBe("peer");
     expect(hostUi.roomId).toBe(roomCode);
     expect(hostUi.peerCount).toBe(1);
-    expect(hostUi.selfPeerId).toBe(hostUi.hostPeerId);
+    expect(hostUi.leaderId).toBeNull();
     const hostNet = await page.evaluate(() => window.__ICICLE__.getNet());
-    expect(hostNet?.mode).toBe("host");
+    expect(hostNet?.mode).toBe("peer");
     expect(hostNet?.roomId).toBe(roomCode);
     expect(hostNet?.link).toBe(link);
     expect(hostNet?.qrReady).toBe(true);
     expect(hostNet?.totalPenguins).toBe(1);
 
-    // --- Guest opens the invite link: code prefilled with the effective id (with "~").
+    // --- Guest opens the invite link: code prefilled with the plain room id.
     const guest = await openGuestContext(browser, relay.url, link, "Nova");
     const guestPage = guest.page;
     await expect(guestPage.getByTestId("join-code")).toHaveValue(roomCode);
@@ -228,51 +228,48 @@ test.describe("online multiplayer (host + guest over local relay)", () => {
     });
     await waitForUi(
       guestPage,
-      "ui.netRole === 'guest' && ui.peerCount === 2 && ui.lobbyDevices.length === 2",
+      "ui.netRole === 'peer' && ui.peerCount === 2 && ui.lobbyDevices.length === 2",
       null,
       PEERS_TIMEOUT,
     );
     await waitForUi(
       page,
-      "ui.netRole === 'host' && ui.peerCount === 2 && ui.lobbyDevices.length === 2",
+      "ui.netRole === 'peer' && ui.peerCount === 2 && ui.lobbyDevices.length === 2",
       null,
       PEERS_TIMEOUT,
     );
 
-    // Guest lobby: waiting note, no Start button, share panel + connected status.
-    await expect(guestPage.getByTestId("waiting-for-host")).toBeVisible();
-    await expect(guestPage.getByTestId("waiting-for-host")).toContainText(
-      "Waiting for host to start the run",
-    );
-    await expect(guestPage.getByTestId("start-run")).toHaveCount(0);
+    // Guest lobby: equal peer — Start button + share panel + connected status.
+    await expect(guestPage.getByTestId("waiting-for-host")).toHaveCount(0);
+    await expect(guestPage.getByTestId("start-run")).toBeEnabled();
     await expect(guestPage.getByTestId("room-link")).toHaveValue(link);
     await expect(guestPage.getByTestId("room-qr")).toBeVisible();
     await expect(guestPage.getByTestId("net-status")).toContainText(
-      "Connected · 2 devices · 2 penguins",
+      "Connected · 2 devices · 2 penguins · peer-to-peer",
     );
-    await expect(guestPage.getByTestId("device-own")).toContainText("Guest · You");
-    await expect(guestPage.getByTestId("device-remote")).toContainText("Host");
+    await expect(guestPage.locator(".party-panel .panel-title")).toHaveText("Players");
+    await expect(guestPage.getByTestId("player-card")).toHaveCount(2);
     await expect(guestPage.getByTestId("remote-penguin-name")).toHaveText(["Aurora"]);
     await expect(guestPage.getByTestId("party-name-0")).toHaveValue("Nova");
     await expect(guestPage.locator(".party-panel .chip")).toHaveText("2 / 6 penguins");
     await expectNoHorizontalOverflow(guestPage, "guest online lobby");
 
-    // Host lobby: sees the guest device + penguin, start enabled, connected status.
-    await expect(page.getByTestId("device-own")).toContainText("Host · You");
-    await expect(page.getByTestId("device-remote")).toContainText("Guest");
-    await expect(page.getByTestId("device-remote")).toContainText("Nova");
+    // Host lobby: sees the guest player in the same flat list, start enabled, connected status.
+    await expect(page.locator(".party-panel .panel-title")).toHaveText("Players");
+    await expect(page.getByTestId("player-card")).toHaveCount(2);
     await expect(page.getByTestId("remote-penguin-name")).toHaveText(["Nova"]);
+    await expect(page.getByTestId("party-name-0")).toHaveValue("Aurora");
     await expect(page.getByTestId("net-status")).toContainText(
-      "Hosting · 2 devices · 2 penguins · connected",
+      "Connected · 2 devices · 2 penguins · peer-to-peer",
     );
     await expect(page.locator(".party-panel .chip")).toHaveText("2 / 6 penguins");
     await expect(page.getByTestId("start-run")).toBeEnabled();
 
     const guestUi = await getUi(guestPage);
-    expect(guestUi.netRole).toBe("guest");
+    expect(guestUi.netRole).toBe("peer");
     expect(guestUi.roomId).toBe(roomCode);
     expect(guestUi.peerCount).toBe(2);
-    expect(guestUi.hostPeerId).toBe(hostUi.selfPeerId);
+    expect(guestUi.leaderId).toBeNull();
     expect(guestUi.selfPeerId).not.toBe(hostUi.selfPeerId);
 
     // Review evidence (local only; capture() is a no-op in CI).
@@ -287,22 +284,14 @@ test.describe("online multiplayer (host + guest over local relay)", () => {
     await guestPage.getByTestId("add-local-penguin").click();
     await waitForUi(page, totalExpr(3), null, SYNC_TIMEOUT);
     await expect(page.locator(".party-panel .chip")).toHaveText("3 / 6 penguins");
-    await expect(page.getByTestId("device-remote").getByTestId("remote-penguin-name")).toHaveText([
-      "Nova",
-      "Pebble",
-    ]);
+    await expect(page.getByTestId("remote-penguin-name")).toHaveText(["Nova", "Pebble"]);
     await expect(guestPage.locator(".party-panel .chip")).toHaveText("3 / 6 penguins");
     // Host adds a local penguin → guest sees 4 total and both remote names.
     await page.getByTestId("add-local-penguin").click();
     await waitForUi(guestPage, totalExpr(4), null, SYNC_TIMEOUT);
     await expect(guestPage.locator(".party-panel .chip")).toHaveText("4 / 6 penguins");
-    await expect(
-      guestPage.getByTestId("device-remote").getByTestId("remote-penguin-name"),
-    ).toHaveText(["Aurora", "Pebble"]);
-    await expect(page.getByTestId("device-remote").getByTestId("remote-penguin-name")).toHaveText([
-      "Nova",
-      "Pebble",
-    ]);
+    await expect(guestPage.getByTestId("remote-penguin-name")).toHaveText(["Aurora", "Pebble"]);
+    await expect(page.getByTestId("remote-penguin-name")).toHaveText(["Nova", "Pebble"]);
     // Remove one on each side → back to 2 total, names follow.
     await guestPage.getByTestId("remove-penguin-1").click();
     await waitForUi(page, totalExpr(3), null, SYNC_TIMEOUT);
@@ -332,8 +321,10 @@ test.describe("online multiplayer (host + guest over local relay)", () => {
     const guestIds = (await getUi(guestPage)).localIds;
     expect(hostIds).toEqual([1]);
     expect(guestIds).toEqual([2]);
-    expect((await getUi(page)).netRole).toBe("host");
-    expect((await getUi(guestPage)).netRole).toBe("guest");
+    expect((await getUi(page)).netRole).toBe("peer");
+    expect((await getUi(page)).simRole).toBe("leader");
+    expect((await getUi(guestPage)).netRole).toBe("peer");
+    expect((await getUi(guestPage)).simRole).toBe("follower");
     const hostRun = await page.evaluate(() => {
       const s = window.__ICICLE__.getState();
       if (!s) throw new Error("host has no run state");
@@ -493,15 +484,17 @@ test.describe("online multiplayer (host + guest over local relay)", () => {
     expect(hostFinal?.victory).toBe(true);
     expect(hostFinal?.kills ?? 0).toBeGreaterThanOrEqual(1);
     expect(hostFinal?.tick ?? 0).toBeGreaterThan(0);
-    // Guest results: Victory + stats, Back to lobby, NO Play again.
+    // Guest results: Victory + stats, same Play again + Back to lobby as every peer.
     const guestResults = guestPage.getByTestId("results");
     await expect(guestResults).toBeVisible();
     await expect(guestPage.getByTestId("results-title")).toHaveText("Victory!");
     await expect(guestPage.getByTestId("result-igloos")).toHaveText("3/3");
-    await expect(guestPage.getByTestId("play-again")).toHaveCount(0);
+    await expect(guestPage.getByTestId("play-again")).toBeVisible();
     await expect(guestPage.getByTestId("back-to-lobby")).toBeVisible();
     await expect(guestPage.getByTestId("back-to-lobby")).toBeEnabled();
-    await expect(guestPage.getByTestId("lobby-waiting")).toHaveCount(0);
+    await expect(guestResults.locator(".results-net-note")).toContainText(
+      "Play again starts a new online run for everyone in the room.",
+    );
 
     // --- Guest clicks Back to lobby → BOTH pages return to the lobby, room still alive.
     await guestPage.getByTestId("back-to-lobby").click();
@@ -509,20 +502,21 @@ test.describe("online multiplayer (host + guest over local relay)", () => {
     await expect(guestPage.locator('[data-screen="lobby"]')).toBeVisible({ timeout: SYNC_TIMEOUT });
     await waitForUi(
       page,
-      "ui.screen === 'lobby' && ui.phase === null && ui.netRole === 'host' && ui.peerCount === 2 && ui.lobbyDevices.length === 2",
+      "ui.screen === 'lobby' && ui.phase === null && ui.netRole === 'peer' && ui.peerCount === 2 && ui.lobbyDevices.length === 2",
       null,
       SYNC_TIMEOUT,
     );
     await waitForUi(
       guestPage,
-      "ui.screen === 'lobby' && ui.phase === null && ui.netRole === 'guest' && ui.peerCount === 2 && ui.lobbyDevices.length === 2",
+      "ui.screen === 'lobby' && ui.phase === null && ui.netRole === 'peer' && ui.peerCount === 2 && ui.lobbyDevices.length === 2",
       null,
       SYNC_TIMEOUT,
     );
     await expect(page.locator(".party-panel .chip")).toHaveText("2 / 6 penguins");
     await expect(guestPage.locator(".party-panel .chip")).toHaveText("2 / 6 penguins");
-    await expect(guestPage.getByTestId("waiting-for-host")).toBeVisible();
+    await expect(guestPage.getByTestId("waiting-for-host")).toHaveCount(0);
     await expect(page.getByTestId("start-run")).toBeEnabled();
+    await expect(guestPage.getByTestId("start-run")).toBeEnabled();
 
     // --- The room stays alive: host starts a second, fresh run for everyone.
     await startRunAndWait(page, guestPage);
@@ -590,20 +584,21 @@ test.describe("online multiplayer (host + guest over local relay)", () => {
     // Existing host + guest are unaffected and still fully connected / in sync.
     await waitForUi(
       page,
-      "ui.netRole === 'host' && ui.peerCount === 2 && ui.lobbyDevices.length === 2",
+      "ui.netRole === 'peer' && ui.peerCount === 2 && ui.lobbyDevices.length === 2",
     );
     await waitForUi(
       guestPage,
-      "ui.netRole === 'guest' && ui.peerCount === 2 && ui.lobbyDevices.length === 2",
+      "ui.netRole === 'peer' && ui.peerCount === 2 && ui.lobbyDevices.length === 2",
     );
     await expect(page.locator(".party-panel .chip")).toHaveText("6 / 6 penguins");
-    await expect(guestPage.getByTestId("waiting-for-host")).toBeVisible();
+    await expect(guestPage.getByTestId("waiting-for-host")).toHaveCount(0);
     await expect(page.getByTestId("start-run")).toBeEnabled();
+    await expect(guestPage.getByTestId("start-run")).toBeEnabled();
 
     await guest.context.close();
   });
 
-  test('host leaves the room: guest gets "Host left the game"; OK returns it to the landing', async ({
+  test("creator leaves the lobby: the rest of the room stays alive as equal peers (no host-left)", async ({
     page,
     browser,
   }) => {
@@ -611,7 +606,7 @@ test.describe("online multiplayer (host + guest over local relay)", () => {
     const guest = await joinGuest(browser, relay.url, link, "Nova", page);
     const guestPage = guest.page;
 
-    // Host leaves via the lobby's Leave room button.
+    // The device that created the room leaves via Leave room.
     const leave = page.getByTestId("back-to-landing");
     await expect(leave).toContainText("Leave room");
     await leave.click();
@@ -622,25 +617,26 @@ test.describe("online multiplayer (host + guest over local relay)", () => {
     );
     expect(await page.evaluate(() => window.__ICICLE__.getNet())).toBeNull();
 
-    // Guest is told the host left and cannot stay in the room.
-    const modal = guestPage.getByTestId("system-modal");
-    await expect(modal).toBeVisible({ timeout: PEERS_TIMEOUT });
-    await expect(modal).toHaveAttribute("data-kind", "host-left");
-    await expect(modal).toContainText("Host left the game");
-    await expect(guestPage.getByTestId("system-modal-ok")).toHaveText("Back to title");
-    await expect(guestPage.locator('[data-screen="landing"]')).toBeVisible();
-    await expect(guestPage.getByTestId("system-modal-ok")).toBeVisible();
-    await guestPage.getByTestId("system-modal-ok").click();
+    // No host-left modal: the guest is still in the room, now alone, and can start a run.
     await expect(guestPage.getByTestId("system-modal")).toHaveCount(0);
-    await expect(guestPage.locator('[data-screen="landing"]')).toBeVisible();
+    await expect(guestPage.locator('[data-screen="lobby"]')).toBeVisible();
     await waitForUi(
       guestPage,
-      "ui.netRole === 'local' && ui.roomId === null && ui.lobbyDevices.length === 0",
+      "ui.netRole === 'peer' && ui.peerCount === 1 && ui.lobbyDevices.length === 1",
+      null,
+      SYNC_TIMEOUT,
     );
-    // Back on the landing with a clean online panel (can create/join again).
-    await expect(guestPage.getByTestId("create-room")).toBeEnabled();
-    await expect(guestPage.getByTestId("join-button")).toBeEnabled();
-    expect(await guestPage.evaluate(() => window.__ICICLE__.getNet())).toBeNull();
+    await expect(guestPage.getByTestId("start-run")).toBeEnabled();
+    await expect(guestPage.locator(".party-panel .chip")).toHaveText("1 / 6 penguins");
+
+    await guestPage.getByTestId("start-run").click();
+    await waitForUi(
+      guestPage,
+      "ui.screen === 'game' && ui.phase === 'field' && state !== null",
+      null,
+      SYNC_TIMEOUT,
+    );
+    expect((await getUi(guestPage)).simRole).toBe("leader");
 
     await guest.context.close();
   });
@@ -676,7 +672,7 @@ test.describe("online multiplayer (host + guest over local relay)", () => {
       SYNC_TIMEOUT,
     );
 
-    // Both pages show Victory with matching stats; guests get no Play again button.
+    // Both pages show Victory with matching stats and the same peer actions.
     await expect(page.getByTestId("results-title")).toHaveText("Victory!");
     await expect(guestPage.getByTestId("results-title")).toHaveText("Victory!");
     await expect(page.getByTestId("result-igloos")).toHaveText("3/3");
@@ -686,7 +682,7 @@ test.describe("online multiplayer (host + guest over local relay)", () => {
     expect(hostKills).toBeGreaterThanOrEqual(1);
     expect(guestKills).toBe(hostKills);
     await expect(page.getByTestId("play-again")).toBeVisible();
-    await expect(guestPage.getByTestId("play-again")).toHaveCount(0);
+    await expect(guestPage.getByTestId("play-again")).toBeVisible();
     await expect(guestPage.getByTestId("back-to-lobby")).toBeVisible();
 
     const hostResult = await page.evaluate(() => window.__ICICLE__.getState()?.result ?? null);
@@ -745,7 +741,7 @@ test.describe("online multiplayer (host + guest over local relay)", () => {
     await expect(page.getByTestId("result-kills")).toHaveText("0");
     await expect(guestPage.getByTestId("result-kills")).toHaveText("0");
     await expect(page.getByTestId("play-again")).toBeVisible();
-    await expect(guestPage.getByTestId("play-again")).toHaveCount(0);
+    await expect(guestPage.getByTestId("play-again")).toBeVisible();
     const hostResult = await page.evaluate(() => window.__ICICLE__.getState()?.result ?? null);
     const guestResult = await guestPage.evaluate(
       () => window.__ICICLE__.getState()?.result ?? null,
@@ -764,20 +760,417 @@ test.describe("online multiplayer (host + guest over local relay)", () => {
     await expect(guestPage.locator('[data-screen="lobby"]')).toBeVisible({ timeout: SYNC_TIMEOUT });
     await waitForUi(
       page,
-      "ui.screen === 'lobby' && ui.phase === null && ui.netRole === 'host' && ui.peerCount === 2 && ui.lobbyDevices.length === 2",
+      "ui.screen === 'lobby' && ui.phase === null && ui.netRole === 'peer' && ui.peerCount === 2 && ui.lobbyDevices.length === 2",
       null,
       SYNC_TIMEOUT,
     );
     await waitForUi(
       guestPage,
-      "ui.screen === 'lobby' && ui.phase === null && ui.netRole === 'guest' && ui.peerCount === 2 && ui.lobbyDevices.length === 2",
+      "ui.screen === 'lobby' && ui.phase === null && ui.netRole === 'peer' && ui.peerCount === 2 && ui.lobbyDevices.length === 2",
       null,
       SYNC_TIMEOUT,
     );
     await expect(page.locator(".party-panel .chip")).toHaveText("2 / 6 penguins");
-    await expect(guestPage.getByTestId("waiting-for-host")).toBeVisible();
+    await expect(guestPage.getByTestId("waiting-for-host")).toHaveCount(0);
+    await expect(page.getByTestId("start-run")).toBeEnabled();
+    await expect(guestPage.getByTestId("start-run")).toBeEnabled();
+
+    await guest.context.close();
+  });
+
+  test("page reload rejoins the same room and an active run survives the simulation leader reloading", async ({
+    page,
+    browser,
+  }) => {
+    const link = await hostCreatesRoom(page, "Aurora");
+    const guest = await joinGuest(browser, relay.url, link, "Nova", page);
+    const guestPage = guest.page;
+    const roomCode = (await page.getByTestId("room-code").innerText()).trim();
+
+    await startRunAndWait(page, guestPage);
+    const startedHost = await getUi(page);
+    expect(startedHost.simRole).toBe("leader");
+    expect(startedHost.localIds).toEqual([1]);
+    const startedGuest = await getUi(guestPage);
+    expect(startedGuest.simRole).toBe("follower");
+    expect(startedGuest.localIds).toEqual([2]);
+
+    // Reload the device that created the room and was driving the simulation.
+    // (Same browser tab/sessionStorage, so it rejoins automatically with no Join click.)
+    await page.reload();
+    await waitForUi(
+      page,
+      "ui.screen === 'game' && state !== null && ui.phase === 'field' && ui.leg === 1",
+      null,
+      SYNC_TIMEOUT,
+    );
+    await waitForUi(
+      guestPage,
+      "ui.screen === 'game' && state !== null && ui.phase === 'field' && ui.leg === 1",
+      null,
+      SYNC_TIMEOUT,
+    );
+    await waitForUi(
+      page,
+      "ui.netRole === 'peer' && ui.peerCount === 2 && ui.simRole === 'follower'",
+      null,
+      SYNC_TIMEOUT,
+    );
+    const resumedHost = await getUi(page);
+    expect(resumedHost.roomId).toBe(roomCode);
+    expect(resumedHost.localIds).toEqual([1]);
+    const promotedGuest = await getUi(guestPage);
+    expect(promotedGuest.simRole).toBe("leader");
+    expect(promotedGuest.localIds).toEqual([2]);
+
+    // The run keeps advancing and the reloaded device still controls its own penguin.
+    const guestTick0 = await guestPage.evaluate(() => window.__ICICLE__.getState()?.tick ?? 0);
+    await waitForUi(guestPage, `state.tick > ${guestTick0 + 5}`, null, SYNC_TIMEOUT);
+    const hostTick0 = await page.evaluate(() => window.__ICICLE__.getState()?.tick ?? 0);
+    await waitForUi(page, `state.tick > ${hostTick0 + 2}`, null, SYNC_TIMEOUT);
+    await page.keyboard.down("KeyD");
+    await waitForUi(guestPage, "state.penguins.find((p) => p.id === 1).x > 0.4", null, 15_000);
+    await page.keyboard.up("KeyD");
+
+    // Reloading the other peer promotes the first device and the same seats resume again.
+    await guestPage.reload();
+    await waitForUi(
+      guestPage,
+      "ui.screen === 'game' && state !== null && ui.phase === 'field' && ui.leg === 1",
+      null,
+      SYNC_TIMEOUT,
+    );
+    await waitForUi(
+      page,
+      "ui.screen === 'game' && state !== null && ui.simRole === 'leader'",
+      null,
+      SYNC_TIMEOUT,
+    );
+    await waitForUi(
+      guestPage,
+      "ui.screen === 'game' && state !== null && ui.simRole === 'follower' && ui.peerCount === 2",
+      null,
+      SYNC_TIMEOUT,
+    );
+    expect((await getUi(page)).localIds).toEqual([1]);
+    expect((await getUi(guestPage)).localIds).toEqual([2]);
+    const finalTick0 = await page.evaluate(() => window.__ICICLE__.getState()?.tick ?? 0);
+    await waitForUi(page, `state.tick > ${finalTick0 + 4}`, null, SYNC_TIMEOUT);
+
+    await guest.context.close();
+  });
+
+  test("a new invite link in the same tab overrides a stale saved room session", async ({
+    page,
+    browser,
+  }) => {
+    const oldLink = await hostCreatesRoom(page, "OldHost");
+    const guest = await joinGuest(browser, relay.url, oldLink, "Phone", page);
+    const guestPage = guest.page;
+
+    // Second host in a separate context (the new room the phone wants to join).
+    const compact = Boolean(process.env.CI) || process.env.E2E_NO_GPU === "1";
+    const current = new URL(page.url());
+    const host2Context = await browser.newContext({
+      baseURL: `${current.origin}${current.pathname}`,
+      ...(compact ? { viewport: { width: 800, height: 450 } } : {}),
+    });
+    await installRelay(host2Context, relay.url);
+    const host2 = await host2Context.newPage();
+    const newLink = await hostCreatesRoom(host2, "NewHost");
+    const newCode = (await host2.getByTestId("room-code").innerText()).trim();
+
+    // Navigate the phone's SAME tab from the old room to the new invite link:
+    // sessionStorage still holds the old active room, but the invite must win.
+    await guestPage.goto(newLink);
+    await expect(guestPage.locator('[data-screen="landing"]')).toBeVisible();
+    await expect(guestPage.getByTestId("join-code")).toHaveValue(newCode);
+    await guestPage.getByTestId("join-button").click();
+    await expect(guestPage.locator('[data-screen="lobby"]')).toBeVisible({
+      timeout: PEERS_TIMEOUT,
+    });
+    await waitForUi(
+      guestPage,
+      `ui.netRole === 'peer' && ui.roomId === ${JSON.stringify(newCode)} && ui.peerCount === 2 && ui.lobbyDevices.length === 2`,
+      null,
+      PEERS_TIMEOUT,
+    );
+    await waitForUi(
+      host2,
+      "ui.netRole === 'peer' && ui.peerCount === 2 && ui.lobbyDevices.length === 2",
+      null,
+      PEERS_TIMEOUT,
+    );
+    await expect(host2.getByTestId("remote-penguin-name")).toHaveText(["Phone"]);
+
+    await host2Context.close();
+    await guest.context.close();
+  });
+
+  test("creating or joining from the UI mirrors the room code into the URL query", async ({
+    page,
+    browser,
+  }) => {
+    const link = await hostCreatesRoom(page, "Aurora");
+    const roomCode = (await page.getByTestId("room-code").innerText()).trim();
+    expect(new URL(page.url()).searchParams.get("room")).toBe(roomCode);
+    expect(link).toContain(`?room=${encodeURIComponent(roomCode)}`);
+
+    // Guest joins by typing the code on a clean landing URL (no ?room= param).
+    const baseUrl = new URL(page.url());
+    baseUrl.search = "";
+    baseUrl.hash = "";
+    const guest = await openGuestContext(browser, relay.url, baseUrl.href, "Nova");
+    const guestPage = guest.page;
+    expect(new URL(guestPage.url()).searchParams.get("room")).toBeNull();
+    await guestPage.getByTestId("join-code").fill(roomCode);
+    await guestPage.getByTestId("join-button").click();
+    await expect(guestPage.locator('[data-screen="lobby"]')).toBeVisible({
+      timeout: PEERS_TIMEOUT,
+    });
+    await waitForUi(
+      guestPage,
+      "ui.netRole === 'peer' && ui.peerCount === 2 && ui.lobbyDevices.length === 2",
+      null,
+      PEERS_TIMEOUT,
+    );
+    expect(new URL(guestPage.url()).searchParams.get("room")).toBe(roomCode);
+    expect(guestPage.url()).toContain(`?room=${encodeURIComponent(roomCode)}`);
+
+    // Leaving the room clears the query param again.
+    await guestPage.getByTestId("back-to-landing").click();
+    await expect(guestPage.locator('[data-screen="landing"]')).toBeVisible();
+    expect(new URL(guestPage.url()).searchParams.get("room")).toBeNull();
+    await guest.context.close();
+  });
+
+  test("solo room: page reload rejoins the lobby and restores an active run from saved state", async ({
+    page,
+  }) => {
+    const link = await hostCreatesRoom(page, "Solo");
+    const roomCode = (await page.getByTestId("room-code").innerText()).trim();
+    expect(link).toContain(`?room=${encodeURIComponent(roomCode)}`);
+
+    // Reload in the lobby: back into the same room without clicking Join.
+    await page.reload();
+    await waitForUi(
+      page,
+      `ui.screen === 'lobby' && ui.netRole === 'peer' && ui.roomId === ${JSON.stringify(roomCode)} && ui.peerCount === 1`,
+      null,
+      SYNC_TIMEOUT,
+    );
+    await expect(page.getByTestId("room-code")).toHaveText(roomCode);
     await expect(page.getByTestId("start-run")).toBeEnabled();
 
+    // Start a run and reload mid-run with no other peers around: the saved state restores.
+    await page.getByTestId("start-run").click();
+    await waitForUi(
+      page,
+      "ui.screen === 'game' && state !== null && state.phase === 'field' && state.tick > 5",
+      null,
+      SYNC_TIMEOUT,
+    );
+    const before = await page.evaluate(() => window.__ICICLE__.getState()?.tick ?? 0);
+    await page.reload();
+    await waitForUi(
+      page,
+      "ui.screen === 'game' && state !== null && state.phase === 'field'",
+      null,
+      SYNC_TIMEOUT,
+    );
+    await waitForUi(
+      page,
+      `ui.netRole === 'peer' && ui.simRole === 'leader' && ui.roomId === ${JSON.stringify(roomCode)} && state.tick > ${before + 3}`,
+      null,
+      SYNC_TIMEOUT,
+    );
+    expect((await getUi(page)).localIds).toEqual([1]);
+    await expect(page.locator(".party-panel")).toHaveCount(0);
+  });
+
+  test("start vote: needs half the devices ready, shows checkmarks, runs a 5s countdown, and cancels if support drops", async ({
+    page,
+    browser,
+  }) => {
+    const link = await hostCreatesRoom(page, "Aurora");
+    const guest = await joinGuest(browser, relay.url, link, "Nova", page);
+    const guestPage = guest.page;
+
+    // Third device joins the lobby too: 3 devices -> need 2 ready (ceil(3/2)).
+    const third = await openGuestContext(browser, relay.url, link, "Pip");
+    const thirdPage = third.page;
+    await thirdPage.getByTestId("join-button").click();
+    await expect(thirdPage.locator('[data-screen="lobby"]')).toBeVisible({
+      timeout: PEERS_TIMEOUT,
+    });
+    await waitForUi(
+      page,
+      "ui.netRole === 'peer' && ui.peerCount === 3 && ui.lobbyDevices.length === 3",
+      null,
+      PEERS_TIMEOUT,
+    );
+    await expect(page.getByTestId("ready-status")).toContainText("0 / 3 ready");
+    await expect(page.getByTestId("ready-status")).toContainText("need 2 to start");
+
+    // 1 of 3 presses Start run: checkmark shows, but less than half -> no countdown/start.
+    await page.getByTestId("start-run").click();
+    await expect.poll(async () => (await getUi(page)).selfReady).toBe(true);
+    await expect(page.getByTestId("ready-badge").first()).toBeVisible();
+    await waitForUi(
+      guestPage,
+      "ui.readyCount === 1 && ui.requiredReady === 2 && ui.countdownRemainingMs === null",
+      null,
+      SYNC_TIMEOUT,
+    );
+    await expect(guestPage.getByTestId("ready-badge").first()).toBeVisible();
+    await expect(guestPage.getByTestId("start-countdown")).toHaveCount(0);
+    expect((await getUi(page)).countdownRemainingMs).toBeNull();
+
+    // Second ready reaches the threshold: a 5s countdown starts everywhere.
+    await guestPage.getByTestId("start-run").click();
+    await waitForUi(
+      page,
+      "ui.readyCount === 2 && ui.requiredReady === 2 && ui.countdownRemainingMs !== null",
+      null,
+      SYNC_TIMEOUT,
+    );
+    await waitForUi(
+      thirdPage,
+      "ui.readyCount === 2 && ui.countdownRemainingMs !== null",
+      null,
+      SYNC_TIMEOUT,
+    );
+    await expect(page.getByTestId("start-countdown")).toContainText("Starting in ");
+    await expect(thirdPage.getByTestId("start-countdown")).toContainText("Starting in ");
+    await expect(page.getByTestId("ready-status")).toContainText("2 / 3 ready");
+    await expect(page.getByTestId("ready-badge")).toHaveCount(2);
+    const remaining = (await getUi(page)).countdownRemainingMs ?? 0;
+    expect(remaining).toBeGreaterThan(0);
+    expect(remaining).toBeLessThanOrEqual(5000);
+
+    // Drop below half before 5s: countdown cancels, game does not start.
+    await guestPage.getByTestId("start-run").click();
+    await waitForUi(
+      page,
+      "ui.readyCount === 1 && ui.countdownRemainingMs === null",
+      null,
+      SYNC_TIMEOUT,
+    );
+    await expect(page.getByTestId("start-countdown")).toHaveCount(0);
+    await expect(page.locator('[data-screen="lobby"]')).toBeVisible();
+
+    // Ready up again and let the 5s timer finish -> all three enter the run.
+    await guestPage.getByTestId("start-run").click();
+    await waitForUi(
+      page,
+      "ui.readyCount === 2 && ui.countdownRemainingMs !== null",
+      null,
+      SYNC_TIMEOUT,
+    );
+    await waitForUi(
+      page,
+      "ui.screen === 'game' && ui.phase === 'field' && state !== null",
+      null,
+      SYNC_TIMEOUT,
+    );
+    await waitForUi(
+      guestPage,
+      "ui.screen === 'game' && ui.phase === 'field' && state !== null",
+      null,
+      SYNC_TIMEOUT,
+    );
+    await waitForUi(
+      thirdPage,
+      "ui.screen === 'game' && ui.phase === 'field' && state !== null",
+      null,
+      SYNC_TIMEOUT,
+    );
+
+    await third.context.close();
+    await guest.context.close();
+  });
+
+  test("joining during an ongoing game waits in the lobby (also after refresh) and joins when the game ends", async ({
+    page,
+    browser,
+  }) => {
+    const link = await hostCreatesRoom(page, "Aurora");
+    const guest = await joinGuest(browser, relay.url, link, "Nova", page);
+    const guestPage = guest.page;
+    const roomCode = (await page.getByTestId("room-code").innerText()).trim();
+    await startRunAndWait(page, guestPage);
+
+    // A new player opens the invite link while the run is active.
+    const third = await openGuestContext(browser, relay.url, link, "Pip");
+    const thirdPage = third.page;
+    await expect(thirdPage.getByTestId("join-code")).toHaveValue(roomCode);
+    await thirdPage.getByTestId("join-button").click();
+    await expect(thirdPage.locator('[data-screen="lobby"]')).toBeVisible({
+      timeout: PEERS_TIMEOUT,
+    });
+    await expect(thirdPage.getByTestId("game-in-progress")).toBeVisible({
+      timeout: PEERS_TIMEOUT,
+    });
+    await expect(thirdPage.getByTestId("game-in-progress")).toContainText("Game in progress");
+    await expect(thirdPage.getByTestId("start-run")).toHaveCount(0);
+    await expect(thirdPage.getByTestId("system-modal")).toHaveCount(0);
+    await waitForUi(
+      thirdPage,
+      "ui.netRole === 'peer' && ui.gameInProgress === true && ui.screen === 'lobby'",
+      null,
+      SYNC_TIMEOUT,
+    );
+    expect((await getUi(thirdPage)).simRole).toBe("local");
+    // Existing players stay in their game, unaffected.
+    await waitForUi(
+      page,
+      "ui.screen === 'game' && state !== null && ui.phase === 'field'",
+      null,
+      SYNC_TIMEOUT,
+    );
+    await waitForUi(
+      guestPage,
+      "ui.screen === 'game' && state !== null && ui.phase === 'field'",
+      null,
+      SYNC_TIMEOUT,
+    );
+
+    // Refreshing the waiting lobby page auto-joins the same room and still shows waiting status.
+    await thirdPage.reload();
+    await waitForUi(
+      thirdPage,
+      `ui.screen === 'lobby' && ui.netRole === 'peer' && ui.roomId === ${JSON.stringify(roomCode)} && ui.gameInProgress === true`,
+      null,
+      SYNC_TIMEOUT,
+    );
+    await expect(thirdPage.getByTestId("game-in-progress")).toBeVisible();
+    await expect(thirdPage.getByTestId("start-run")).toHaveCount(0);
+
+    // End the current run and return everyone to the lobby.
+    expect(await page.evaluate(() => window.__ICICLE__.wipe())).toBe(true);
+    await waitForUi(
+      page,
+      "ui.screen === 'game' && ui.phase === 'results' && state !== null",
+      null,
+      SYNC_TIMEOUT,
+    );
+    await expect(page.getByTestId("back-to-lobby")).toBeVisible({ timeout: SYNC_TIMEOUT });
+    await page.getByTestId("back-to-lobby").click();
+
+    for (const p of [page, guestPage, thirdPage]) {
+      await waitForUi(
+        p,
+        "ui.screen === 'lobby' && ui.gameInProgress === false && ui.peerCount === 3 && ui.lobbyDevices.length === 3",
+        null,
+        SYNC_TIMEOUT,
+      );
+      await expect(p.getByTestId("game-in-progress")).toHaveCount(0);
+      await expect(p.getByTestId("start-run")).toBeEnabled();
+      await expect(p.getByTestId("ready-status")).toContainText("0 / 3 ready");
+      await expect(p.getByTestId("ready-status")).toContainText("need 2 to start");
+    }
+
+    await third.context.close();
     await guest.context.close();
   });
 });
