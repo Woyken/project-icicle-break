@@ -106,7 +106,7 @@ test.describe("field gameplay (desktop)", () => {
       page,
       "Math.hypot(state.penguins[0].x - arg.x, state.penguins[0].y - arg.y) > 0.6",
       { x: start.x, y: start.y },
-      4000,
+      8000,
     );
     await page.keyboard.up("KeyD");
     const afterD = (await penguins(page))[0]!;
@@ -129,7 +129,7 @@ test.describe("field gameplay (desktop)", () => {
       page,
       "Math.hypot(state.penguins[0].x - arg.x, state.penguins[0].y - arg.y) > 0.5",
       { x: afterD.x, y: afterD.y },
-      4000,
+      8000,
     );
     await page.keyboard.up("ArrowUp");
     const afterUp = (await penguins(page))[0]!;
@@ -143,7 +143,7 @@ test.describe("field gameplay (desktop)", () => {
       page,
       "Math.hypot(state.penguins[0].x - arg.x, state.penguins[0].y - arg.y) > 0.4",
       { x: beforeWA.x, y: beforeWA.y },
-      4000,
+      8000,
     );
     await page.keyboard.up("KeyW");
     const afterW = (await penguins(page))[0]!;
@@ -155,7 +155,7 @@ test.describe("field gameplay (desktop)", () => {
       page,
       "Math.hypot(state.penguins[0].x - arg.x, state.penguins[0].y - arg.y) > 0.4",
       { x: afterW.x, y: afterW.y },
-      4000,
+      8000,
     );
     await page.keyboard.up("KeyA");
     const afterA = (await penguins(page))[0]!;
@@ -168,7 +168,7 @@ test.describe("field gameplay (desktop)", () => {
       page,
       "state.penguins[0].heat < arg.heat - 0.05",
       { heat: beforeIdle.heat },
-      3000,
+      8000,
     );
     const afterIdle = (await penguins(page))[0]!;
     expect(afterIdle.heat).toBeLessThan(beforeIdle.heat);
@@ -191,7 +191,7 @@ test.describe("field gameplay (desktop)", () => {
       page,
       "Math.hypot(state.penguins[0].x - arg.x, state.penguins[0].y - arg.y) > 0.5",
       { x: p1Start!.x, y: p1Start!.y },
-      4000,
+      8000,
     );
     await page.keyboard.up("KeyD");
     const [p1AfterD, p2Idle] = await penguins(page);
@@ -204,7 +204,7 @@ test.describe("field gameplay (desktop)", () => {
       page,
       "Math.hypot(state.penguins[1].x - arg.x, state.penguins[1].y - arg.y) > 0.5",
       { x: p2Idle!.x, y: p2Idle!.y },
-      4000,
+      8000,
     );
     await page.keyboard.up("ArrowRight");
     const [p1Rest, p2AfterRight] = await penguins(page);

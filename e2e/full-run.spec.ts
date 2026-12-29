@@ -103,25 +103,34 @@ test.describe("full run via debug hooks (desktop)", () => {
     const transition = page.getByTestId("transition-banner");
     await expect(transition).toHaveCount(0);
 
-    // --- Intro is invulnerable + 1.5 s long; unfreeze, wait for the fight to start, then
-    // freeze right at idle so the cleanup checks and the first hurtBoss cannot drift.
+    // --- Intro is invulnerable + 1.5 s long; unfreeze until the first idle frame, which an
+    // in-page watcher freezes immediately so the cleanup checks and the first hurtBoss
+    // cannot drift while slow round-trips pass.
+    await freezeWhen(page, "state !== null && state.boss !== null && state.boss.state === 'idle'");
     await setSpeed(page, 1);
-    await waitForUi(page, "ui.bossState === 'idle' && ui.hud.boss?.intro === false", null, 12000);
-    await setSpeed(page, 0);
+    await waitForUi(
+      page,
+      "ui.bossState === 'idle' && ui.speed === 0 && ui.hud.boss?.intro === false",
+      null,
+      12000,
+    );
     // Auto-attacks start chipping HP as soon as the intro ends; the full 600 was already
     // asserted above, so here we only require that the fight just began.
     expect((await getUi(page)).bossHp ?? 0).toBeGreaterThan(500);
     await expect(introHint).toHaveCount(0);
     await expect(transition).toHaveCount(0);
 
-    // --- First Blizzard Roar when crossing 66 % HP (hurt while frozen, then resume 1 tick).
+    // --- First Blizzard Roar when crossing 66 % HP (hurt while frozen, then resume to the
+    // first roar frame, which an in-page watcher freezes so the roar HUD is held steady).
     await hurtBoss(page, 210); // 600 → 390 (auto-attacks may have chipped a few HP first)
+    await freezeWhen(page, "state !== null && state.boss !== null && state.boss.state === 'roar'");
     await setSpeed(page, 1);
     await waitForUi(
       page,
-      "ui.bossState === 'roar' && ui.bossHp !== null && ui.bossHp <= 396 && ui.hud.banner?.tone === 'roar'",
+      "ui.bossState === 'roar' && ui.speed === 0 && ui.bossHp !== null && ui.bossHp <= 396 && ui.hud.banner?.tone === 'roar'",
     );
     const roarUi = await getUi(page);
+    expect(roarUi.speed).toBe(0);
     expect(roarUi.bossHp).not.toBeNull();
     expect(roarUi.bossHp ?? -1).toBeLessThanOrEqual(396);
     expect(roarUi.bossHp ?? -1).toBeGreaterThan(300);
@@ -173,24 +182,27 @@ test.describe("full run via debug hooks (desktop)", () => {
     await expect(bossBar.locator(".boss-roar-tag")).toHaveCount(0);
     await waitForUi(page, "ui.hud.boss?.roaring === false && ui.hud.banner === null");
 
-    // --- Second Blizzard Roar when crossing 33 % HP (aim for ~150 HP, hurt while frozen).
+    // --- Second Blizzard Roar when crossing 33 % HP (aim for ~150 HP, hurt while frozen,
+    // then freeze on the first roar frame again so the banner checks are held steady).
     const hpBefore = (await getUi(page)).bossHp ?? 0;
     expect(hpBefore).toBeGreaterThan(198);
     expect(hpBefore).toBeLessThan(396);
     await hurtBoss(page, Math.max(1, hpBefore - 150));
+    await freezeWhen(page, "state !== null && state.boss !== null && state.boss.state === 'roar'");
     await setSpeed(page, 1);
     await waitForUi(
       page,
-      "ui.bossState === 'roar' && ui.bossHp !== null && ui.bossHp <= 198 && ui.hud.banner?.tone === 'roar'",
+      "ui.bossState === 'roar' && ui.speed === 0 && ui.bossHp !== null && ui.bossHp <= 198 && ui.hud.banner?.tone === 'roar'",
     );
     await expect(transition).toContainText("Blizzard Roar — heat drain ×2!");
     await expect(bossBar).toHaveClass(/roaring/);
 
-    // --- Finish him → Victory results overlay with stats.
+    // --- Finish him → Victory results overlay with stats (killBoss works while frozen;
+    // frames still render and update the HUD/overlay at speed 0).
     await killBoss(page);
     await waitForUi(
       page,
-      "ui.phase === 'results' && ui.result?.victory === true && ui.result.igloosReached === 3",
+      "ui.phase === 'results' && ui.result?.victory === true && ui.result.igloosReached === 3 && ui.hud.phase === 'results'",
     );
     const results = page.getByTestId("results");
     await expect(results).toBeVisible();
@@ -291,11 +303,15 @@ test.describe("full run via debug hooks (desktop)", () => {
     }
 
     // --- Play again → fresh run at leg 1 field, same 2-penguin party, no stale stats.
+    // Arm the freeze watcher BEFORE clicking: the old phase is results, so it fires on the
+    // first field frame of the new run and holds it (tick ≈ 0) for deterministic assertions
+    // instead of letting the fresh run race ahead during slow CI round-trips.
+    await freezeOnPhase(page, "field");
     await page.getByTestId("play-again").click();
     await expect(page.getByTestId("results")).toHaveCount(0);
     await waitForUi(
       page,
-      "ui.screen === 'game' && ui.phase === 'field' && ui.leg === 1 && ui.igloosReached === 0 && ui.result === null",
+      "ui.screen === 'game' && ui.phase === 'field' && ui.leg === 1 && ui.igloosReached === 0 && ui.result === null && ui.speed === 0",
     );
     const fresh = await page.evaluate(() => {
       const run = window.__ICICLE__.getState();
@@ -322,11 +338,16 @@ test.describe("full run via debug hooks (desktop)", () => {
     expect(fresh.igloosReached).toBe(0);
     expect(fresh.kills).toBe(0);
     expect(fresh.result).toBeNull();
-    expect(fresh.tick).toBeLessThan(45);
+    // Frozen on its first frame(s): proves a genuinely fresh run, not the old one running on.
+    expect(
+      fresh.tick,
+      "Play again should start a fresh run frozen at its first tick",
+    ).toBeLessThanOrEqual(5);
+    expect(fresh.time).toBeLessThanOrEqual(0.25);
     expect(fresh.penguins.map((p) => p.name)).toEqual(["Pip", "Pebble"]);
     for (const penguin of fresh.penguins) {
       expect(penguin.state).toBe("normal");
-      expect(penguin.heat).toBeGreaterThan(90);
+      expect(penguin.heat).toBeGreaterThan(99);
       expect(penguin.equipped).toEqual({
         head: null,
         neck: null,
@@ -336,14 +357,18 @@ test.describe("full run via debug hooks (desktop)", () => {
       });
     }
     const uiFresh = await getUi(page);
+    expect(uiFresh.speed).toBe(0);
     expect(uiFresh.localIds).toEqual([1, 2]);
     expect(uiFresh.bossHp).toBeNull();
     expect(uiFresh.hud.boss).toBeNull();
-    // A fresh run re-arms the leg-1 wind tutorial on the field.
+    // A fresh run re-arms the leg-1 wind tutorial on the field (held visible while frozen).
     const wind = page.getByTestId("wind-tutorial");
     await expect(wind).toBeVisible();
     await expect(wind).toHaveAttribute("data-leg", "1");
-    await waitForUi(page, `state.tick > ${fresh.tick + 3}`);
+    await expect(wind).toContainText("Waddle INTO the wind");
+    // Unfreeze: the fresh run must actually tick again before the second wipe.
+    await setSpeed(page, 1);
+    await waitForUi(page, `ui.phase === 'field' && state.tick > ${fresh.tick + 3}`);
 
     // --- Second wipe → results → Back to lobby with the same party.
     await wipeParty(page);

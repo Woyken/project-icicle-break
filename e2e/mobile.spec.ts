@@ -46,6 +46,9 @@ test.describe("mobile landscape (844×390, touch)", () => {
 
     await startRunFromLobby(page);
     await waitForUi(page, "ui.phase === 'field' && ui.leg === 1 && state.tick > 2");
+    // Freeze the sim on the held leg-start state: frames still render and update the HUD,
+    // but the 10 s wind-tutorial window cannot expire while slow CI round-trips assert it.
+    await setSpeed(page, 0);
     await expect(page.getByTestId("game-canvas").locator("canvas")).toBeVisible();
     await expectNoHorizontalOverflow(page, "mobile field");
 

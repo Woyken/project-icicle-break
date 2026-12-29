@@ -47,21 +47,26 @@ test.describe("igloo interior: offers, item card, chest, swap, exit (desktop)", 
     await waitForUi(page, "ui.phase === 'field' && state.tick > 1");
 
     // --- Enter the igloo by stepping into the door zone (debug teleport + sim tick).
+    // Freeze on the first interior frame via an in-page watcher: the 3.2 s intro banner would
+    // otherwise expire into the idle banner while slow CI round-trips assert its copy.
+    await freezeOnPhase(page, "igloo_interior");
     await teleportToDoor(page);
     await waitForUi(
       page,
-      "ui.phase === 'igloo_interior' && ui.leg === 1 && ui.igloosReached === 1",
+      "ui.phase === 'igloo_interior' && ui.leg === 1 && ui.igloosReached === 1 && ui.speed === 0",
     );
     const uiIn = await getUi(page);
     expect(uiIn.party.map((m) => m.name)).toEqual(["Pip"]);
     expect(uiIn.localIds).toEqual([1]);
     // Field-only onboarding is gone in the interior, and the enter transition keeps the
-    // canvas painted (snapshot → bloom → interior reveal, no blank frame).
+    // canvas painted (snapshot → bloom → interior reveal, no blank frame; the transition
+    // runs in real time even while the sim is frozen).
     await expect(page.getByTestId("wind-tutorial")).toHaveCount(0);
     expect(uiIn.hud.windTutorial).toBeNull();
     await waitForCanvasPainted(page);
 
-    // Offer banner: "Igloo 1/3 found — pick ONE offer in front of you".
+    // Offer banner: "Igloo 1/3 found — pick ONE offer in front of you" — asserted while the
+    // intro state is held frozen, so the copy is deterministic at any render speed.
     const exitBanner = page.getByTestId("exit-banner");
     await expect(exitBanner).toBeVisible();
     await expect(exitBanner).toHaveAttribute("data-tone", "intro");
@@ -69,10 +74,13 @@ test.describe("igloo interior: offers, item card, chest, swap, exit (desktop)", 
     await expect(exitBanner).toContainText("pick ONE offer in front of you");
     // Solo copy uses the door mat, not majority/party wording.
     await expect(exitBanner).toContainText("step onto the door mat");
+    await expect(exitBanner).not.toContainText(/majority/i);
 
     // --- Solo idle banner once the intro clears: no "majority" jargon for 1 penguin.
+    // Fast-forward the held 3.2 s intro at 6× until the idle banner is active; the idle
+    // banner then persists, so its DOM assertions cannot race an expiry.
     await setSpeed(page, 6);
-    await waitForUi(page, "ui.hud.exitBanner?.tone === 'idle'", null, 5000);
+    await waitForUi(page, "ui.hud.exitBanner?.tone === 'idle'", null, 12000);
     await setSpeed(page, 1);
     await expect(exitBanner).toHaveAttribute("data-tone", "idle");
     await expect(exitBanner).toContainText("Step onto the exit mat to leave");

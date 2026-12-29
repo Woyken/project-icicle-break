@@ -2,6 +2,7 @@ import {
   expect,
   freezeOnPhase,
   freezeWhen,
+  getUi,
   openApp,
   penguins,
   placePenguin,
@@ -74,6 +75,11 @@ test.describe("HUD invariants: no cold bars, no inventory strip, no screen frost
       page,
       "ui.phase === 'field' && ui.hud.phase === 'field' && ui.hud.windTutorial?.visible === true && state.legTime < 6",
     );
+    // Freeze the sim on the held tutorial state: frames still render and update the HUD, but
+    // legTime stops, so the 10 s tutorial window cannot expire while slow CI round-trips
+    // assert its copy, angle and DOM shape.
+    await setSpeed(page, 0);
+    expect((await getUi(page)).speed).toBe(0);
 
     // Leg-start HUD: canvas + pause + mute + the wind tutorial card, nothing else.
     const wind = page.getByTestId("wind-tutorial");
@@ -162,12 +168,8 @@ test.describe("HUD invariants: no cold bars, no inventory strip, no screen frost
     expect(text).not.toMatch(/inventory|cold bar|heat bar|warmth|freezing meter/i);
     expect((await page.locator(".hud-layer").innerText()).trim()).toContain("Waddle INTO the wind");
 
-    // Keep the opening window open deterministically for the hide checks: slow
-    // software-rendered CI frames can otherwise eat most of the 10 s window in round-trips.
-    await page.evaluate(() => {
-      const run = window.__ICICLE__.getState();
-      if (run) run.legTime = 0.5;
-    });
+    // The sim is frozen at the held opening window, so the pause / near-igloo hide checks
+    // below cannot race the 10 s tutorial expiry (the HUD still updates every frame).
 
     // --- Pausing hides the transient tutorial behind the pause modal; resuming restores it.
     await page.getByTestId("pause-button").click();
@@ -202,8 +204,9 @@ test.describe("HUD invariants: no cold bars, no inventory strip, no screen frost
     await expect(wind).toBeVisible();
 
     // --- Expiry: after the 10 s leg-1 window the card unmounts and the HUD layer is empty.
+    // (Fast-forward from the frozen opening window; expiry is monotonic, no watcher needed.)
     await setSpeed(page, 8);
-    await waitForUi(page, "state.legTime > 10.3 && ui.hud.windTutorial === null", null, 8000);
+    await waitForUi(page, "state.legTime > 10.3 && ui.hud.windTutorial === null", null, 12000);
     await setSpeed(page, 1);
     await expect(wind).toHaveCount(0);
     expect(await visibleTestIds(page)).toEqual(["game-canvas", "mute-toggle", "pause-button"]);
