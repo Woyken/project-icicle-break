@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { baseZoom } from "./cameraMath";
 import { groundToScreen } from "./iso";
 import {
+  INACTIVE_CAMERA_GRACE,
   createSplitViewState,
   resetSplitViewState,
   splitPaneCount,
@@ -217,6 +218,89 @@ describe("split view layout (spec §4)", () => {
     expect(panes[0].ids).toEqual([1, 2]);
     expect(panes[0].rect).toEqual({ x: 0, y: 0, w: W, h: H });
     expect(panes[0].cam.zoom).toBeCloseTo(baseZoom(W, H), 4);
+  });
+
+  it("downed/frozen local keeps its camera for the grace period, then merges into the alive pane", () => {
+    const state = createSplitViewState();
+    const p1 = alongX(1, 0);
+    const p2 = alongX(2, 14);
+    expect(frames(state, [p1, p2], 1.0)).toHaveLength(2);
+
+    // Go down / freeze: still owns a pane during the grace period.
+    const downed = [{ ...p1 }, { ...p2, active: false }];
+    const duringGrace = frames(state, downed, INACTIVE_CAMERA_GRACE - 0.1);
+    expect(duringGrace.filter((p) => !p.closing)).toHaveLength(2);
+    expect(duringGrace.map((p) => p.ids)).toEqual([[1], [2]]);
+
+    // Cross the grace threshold: the downed pane becomes a closing backdrop behind the
+    // surviving alive pane, which expands smoothly over it.
+    const dt = 0.1;
+    const panes = updateSplitView(state, downed, W, H, dt);
+    const closing = panes.filter((p) => p.closing);
+    const active = panes.filter((p) => !p.closing);
+    expect(active).toHaveLength(1);
+    expect(active[0].ids).toEqual([1]);
+    expect(closing).toHaveLength(1);
+    expect(closing[0].ids).toEqual([2]);
+    expect(panes[0].closing).toBe(true);
+    expect(active[0].rect.x).toBeCloseTo(0, 3);
+    expect(active[0].rect.w).toBeGreaterThan(W / 2);
+    expect(active[0].rect.w).toBeLessThan(W);
+
+    // After the merge transition only the alive player's full pane remains, centred on P1.
+    const merged = frames(state, downed, 1.0);
+    expect(merged).toHaveLength(1);
+    expect(merged[0].closing).toBeUndefined();
+    expect(merged[0].ids).toEqual([1]);
+    expect(merged[0].rect).toEqual({ x: 0, y: 0, w: W, h: H });
+    const p1World = groundToScreen(0, 0);
+    expect(merged[0].cam.x).toBeCloseTo(p1World.x, 1);
+    expect(merged[0].cam.y).toBeCloseTo(p1World.y, 1);
+    expect(merged[0].cam.zoom).toBeCloseTo(baseZoom(W, H), 4);
+  });
+
+  it("revived local splits again like usual after its cam was retired", () => {
+    const state = createSplitViewState();
+    const p1 = alongX(1, 0);
+    const p2 = alongX(2, 14);
+    frames(state, [p1, p2], 1.0);
+    frames(state, [p1, { ...p2, active: false }], INACTIVE_CAMERA_GRACE + 1.0);
+    expect(splitPaneCount(state)).toBe(1);
+
+    // Thawed / unfrozen: active again and still far → normal two-pane split returns.
+    const revived = frames(state, [p1, { ...p2, active: true }], 1.5);
+    expect(revived).toHaveLength(2);
+    expect(revived.map((p) => p.ids)).toEqual([[1], [2]]);
+    expect(revived[0].rect.w).toBeCloseTo(W / 2, 3);
+    expect(revived[1].rect.w).toBeCloseTo(W / 2, 3);
+    expect(revived[1].rect.x).toBeCloseTo(W / 2, 3);
+    const p2World = groundToScreen(14, -14);
+    expect(revived[0].cam.x).toBeCloseTo(groundToScreen(0, 0).x, 1);
+    expect(revived[1].cam.x).toBeCloseTo(p2World.x, 1);
+
+    // Revived while close: stays one pane with both locals.
+    const closeState = createSplitViewState();
+    frames(closeState, [p1, p2], 1.0);
+    frames(closeState, [p1, { ...p2, active: false }], INACTIVE_CAMERA_GRACE + 1.0);
+    const nearRevived = frames(closeState, [p1, alongX(2, 2)], 0.6);
+    expect(nearRevived).toHaveLength(1);
+    expect(nearRevived[0].ids).toEqual([1, 2]);
+  });
+
+  it("when every local is downed/frozen, keeps one spectator pane instead of one pane each", () => {
+    const state = createSplitViewState();
+    const p1 = alongX(1, 0);
+    const p2 = alongX(2, 14);
+    frames(state, [p1, p2], 1.0);
+    const allDown = [
+      { ...p1, active: false },
+      { ...p2, active: false },
+    ];
+    const panes = frames(state, allDown, INACTIVE_CAMERA_GRACE + 1.0);
+    expect(splitPaneCount(state)).toBe(1);
+    expect(panes).toHaveLength(1);
+    expect(panes[0].ids).toEqual([1, 2]);
+    expect(panes[0].rect).toEqual({ x: 0, y: 0, w: W, h: H });
   });
 
   it("reset returns the view to a fresh single pane state", () => {

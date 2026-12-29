@@ -29,6 +29,13 @@ export interface SplitViewPenguin {
   id: number;
   x: number;
   y: number;
+  /**
+   * False for downed / frozen-solid / disconnected locals. Defaults to true. Inactive locals
+   * keep their camera for `INACTIVE_CAMERA_GRACE` seconds, then stop influencing the split
+   * layout (their pane merges into the remaining active locals). Becoming active again
+   * immediately restores normal split behavior.
+   */
+  active?: boolean;
 }
 
 export interface SplitPane {
@@ -49,6 +56,8 @@ export interface SplitPane {
 export const SPLIT_TRIGGER_FRACTION = 0.8;
 export const SPLIT_FIT_FRACTION = 0.6;
 export const SPLIT_TRANSITION_DURATION = 0.35;
+/** Seconds an inactive local keeps its camera pane before merging into living teammates. */
+export const INACTIVE_CAMERA_GRACE = 2.5;
 
 interface LeafNode {
   kind: "leaf";
@@ -88,18 +97,21 @@ export interface SplitViewState {
   tree: SplitNode | null;
   panes: Map<string, PaneRuntime>;
   closing: ClosingRuntime[];
+  /** Seconds each currently-inactive local penguin has been inactive. */
+  inactiveTimers: Map<number, number>;
 }
 
 type ScreenPositions = Map<number, { x: number; y: number }>;
 
 export function createSplitViewState(): SplitViewState {
-  return { tree: null, panes: new Map(), closing: [] };
+  return { tree: null, panes: new Map(), closing: [], inactiveTimers: new Map() };
 }
 
 export function resetSplitViewState(state: SplitViewState): void {
   state.tree = null;
   state.panes.clear();
   state.closing = [];
+  state.inactiveTimers.clear();
 }
 
 function easeOutCubic(t: number): number {
@@ -113,14 +125,6 @@ function sortedIds(ids: readonly number[]): number[] {
 
 function keyOf(ids: readonly number[]): string {
   return ids.join(",");
-}
-
-function sameIdSet(a: readonly number[], b: readonly number[]): boolean {
-  const sa = sortedIds(a);
-  const sb = sortedIds(b);
-  if (sa.length !== sb.length) return false;
-  for (let i = 0; i < sa.length; i++) if (sa[i] !== sb[i]) return false;
-  return true;
 }
 
 function emitRectsEqual(a: PaneRect, b: PaneRect): boolean {
@@ -356,6 +360,36 @@ function layoutLeaves(
   layoutLeaves(node.b, rectB, out);
 }
 
+/** Removes no-longer-eligible ids from the tree, collapsing empty cuts. */
+function pruneTree(node: SplitNode, keep: Set<number>): SplitNode | null {
+  if (node.kind === "leaf") {
+    const ids = node.ids.filter((id) => keep.has(id));
+    return ids.length > 0 ? { kind: "leaf", ids } : null;
+  }
+  const a = pruneTree(node.a, keep);
+  const b = pruneTree(node.b, keep);
+  if (!a && !b) return null;
+  if (!a) return b;
+  if (!b) return a;
+  return { kind: "cut", axis: node.axis, a, b };
+}
+
+/** Fresh layout for a new eligible set: split only once the 0.8 trigger is exceeded. */
+function freshTree(ids: readonly number[], rect: PaneRect, pos: ScreenPositions): SplitNode {
+  const sorted = sortedIds(ids);
+  if (sorted.length <= 1) return { kind: "leaf", ids: sorted };
+  if (!exceedsSplitTrigger(sorted, rect, pos)) return { kind: "leaf", ids: sorted };
+  return buildPartition(sorted, rect, pos);
+}
+
+function overlapArea(a: PaneRect, b: PaneRect): number {
+  const x0 = Math.max(a.x, b.x);
+  const x1 = Math.min(a.x + a.w, b.x + b.w);
+  const y0 = Math.max(a.y, b.y);
+  const y1 = Math.min(a.y + a.h, b.y + b.h);
+  return Math.max(0, x1 - x0) * Math.max(0, y1 - y0);
+}
+
 /**
  * Advances the split view one frame and returns the panes to render (one pane when the local
  * penguins are close, two or more when they separate). State is mutated in place.
@@ -377,27 +411,80 @@ export function updateSplitView(
   for (const p of locals) {
     pos.set(p.id, groundToScreen(p.x, p.y));
   }
-  const sortedAll = sortedIds(ids);
   const full: PaneRect = { x: 0, y: 0, w: paneW, h: paneH };
-  if (!state.tree || !sameIdSet(collectIds(state.tree), sortedAll)) {
-    state.tree = { kind: "leaf", ids: sortedAll };
-    state.panes.clear();
-  }
+  const stepDt = dt > 0 ? dt : 0;
 
-  const prev = new Map(state.panes);
-  let tree = mergeTree(state.tree, full, pos);
-  tree = splitTree(tree, full, pos, tree.kind === "leaf");
+  // Inactive locals (downed / frozen solid / disconnected) keep their own pane for a short
+  // grace period, then stop owning a camera so their pane merges into living teammates.
+  const present = new Set(ids);
+  for (const id of state.inactiveTimers.keys()) {
+    if (!present.has(id)) state.inactiveTimers.delete(id);
+  }
+  const eligibleIds: number[] = [];
+  let anyActive = false;
+  for (const p of locals) {
+    if (p.active !== false) {
+      anyActive = true;
+      state.inactiveTimers.delete(p.id);
+      eligibleIds.push(p.id);
+    } else {
+      const elapsed = (state.inactiveTimers.get(p.id) ?? 0) + stepDt;
+      state.inactiveTimers.set(p.id, elapsed);
+      if (elapsed < INACTIVE_CAMERA_GRACE - 1e-9) eligibleIds.push(p.id);
+    }
+  }
+  let forceSingle = false;
+  if (!anyActive) {
+    // Nobody alive on this device: keep a single spectator view on the downed party.
+    eligibleIds.length = 0;
+    eligibleIds.push(...ids);
+    forceSingle = true;
+  }
+  const sortedEligible = sortedIds(eligibleIds);
+  const oldIds = state.tree ? collectIds(state.tree) : [];
+  const oldSet = new Set(oldIds);
+  const newSet = new Set(sortedEligible);
+  const added = sortedEligible.filter((id) => !oldSet.has(id));
+  const removed = oldIds.filter((id) => !newSet.has(id));
+
+  let tree: SplitNode;
+  if (!state.tree) {
+    tree = forceSingle
+      ? { kind: "leaf", ids: sortedEligible }
+      : freshTree(sortedEligible, full, pos);
+  } else if (forceSingle) {
+    tree = { kind: "leaf", ids: sortedEligible };
+  } else if (added.length > 0) {
+    // A revived / newly controlled local rejoins: split again like usual.
+    tree = freshTree(sortedEligible, full, pos);
+  } else if (removed.length > 0) {
+    const pruned = pruneTree(state.tree, newSet) ?? { kind: "leaf", ids: sortedEligible };
+    const merged = mergeTree(pruned, full, pos);
+    tree = splitTree(merged, full, pos, merged.kind === "leaf");
+  } else {
+    const merged = mergeTree(state.tree, full, pos);
+    tree = splitTree(merged, full, pos, merged.kind === "leaf");
+  }
   state.tree = tree;
 
   const leaves: { ids: number[]; rect: PaneRect }[] = [];
   layoutLeaves(tree, full, leaves);
+  const leafInfo = leaves.map((leaf) => {
+    const centre = centroidScreen(leaf.ids, pos);
+    const pose: CameraPose = {
+      x: centre.x,
+      y: centre.y,
+      zoom: baseZoom(leaf.rect.w, leaf.rect.h),
+    };
+    return { ...leaf, key: keyOf(leaf.ids), pose };
+  });
 
-  const stepDt = dt > 0 ? dt : 0;
+  const prev = new Map(state.panes);
   const next = new Map<string, PaneRuntime>();
   // Keep in-flight merge backdrops unless the layout is splitting again.
   const prevClosing = state.closing ?? [];
   const nextClosing: ClosingRuntime[] = [];
-  if (leaves.length <= prev.size) {
+  if (leafInfo.length <= prev.size) {
     for (const c of prevClosing) {
       const elapsed = Math.min(SPLIT_TRANSITION_DURATION, c.elapsed + stepDt);
       if (elapsed >= SPLIT_TRANSITION_DURATION) continue;
@@ -408,17 +495,31 @@ export function updateSplitView(
       });
     }
   }
-  for (const leaf of leaves) {
-    const key = keyOf(leaf.ids);
+  const usedPrev = new Set<string>();
+  const addClosing = (
+    prevKey: string,
+    pane: PaneRuntime,
+    targetPose: CameraPose,
+    elapsed: number,
+  ): void => {
+    if (elapsed >= SPLIT_TRANSITION_DURATION) return;
+    nextClosing.push({
+      key: `close:${prevKey}`,
+      ids: [...pane.ids],
+      rect: { ...pane.rect },
+      cam: { ...pane.cam },
+      targetPose: { ...targetPose },
+      elapsed,
+    });
+  };
+
+  for (const leaf of leafInfo) {
+    const key = leaf.key;
     const targetRect = leaf.rect;
-    const centre = centroidScreen(leaf.ids, pos);
-    const targetPose: CameraPose = {
-      x: centre.x,
-      y: centre.y,
-      zoom: baseZoom(targetRect.w, targetRect.h),
-    };
+    const targetPose = leaf.pose;
     const existing = prev.get(key);
     if (existing) {
+      usedPrev.add(key);
       let fromRect = existing.fromRect;
       let toRect = existing.toRect;
       let tweenElapsed = existing.tweenElapsed;
@@ -460,31 +561,45 @@ export function updateSplitView(
     // their first (left/top) previous pane, while the other previous panes stay behind as
     // opaque backdrops that get wiped away as the survivor covers the screen (no pop).
     const targetSet = new Set(leaf.ids);
-    const sources = [...prev.values()].filter((p) => p.ids.some((id) => targetSet.has(id)));
+    const sources = [...prev.entries()]
+      .filter(([, p]) => p.ids.some((id) => targetSet.has(id)))
+      .map(([k, p]) => ({ key: k, pane: p }));
     let fromRect: PaneRect;
     let fromCam: CameraState;
     if (sources.length === 0) {
-      fromRect = { ...full };
-      fromCam = { ...targetPose, initialized: true };
+      // These penguins had no pane (e.g. a revived local splitting out of the survivor's
+      // pane): start from the previous pane that overlaps the new pane most.
+      let surrogate: PaneRuntime | null = null;
+      let bestArea = 0;
+      for (const p of prev.values()) {
+        const area = overlapArea(p.rect, targetRect);
+        if (area > bestArea) {
+          bestArea = area;
+          surrogate = p;
+        }
+      }
+      if (surrogate) {
+        fromRect = { ...surrogate.rect };
+        fromCam = { ...surrogate.cam };
+      } else {
+        fromRect = { ...full };
+        fromCam = { ...targetPose, initialized: true };
+      }
     } else if (sources.length === 1) {
-      fromRect = { ...sources[0].rect };
-      fromCam = { ...sources[0].cam };
+      const s = sources[0];
+      usedPrev.add(s.key);
+      fromRect = { ...s.pane.rect };
+      fromCam = { ...s.pane.cam };
     } else {
       const anchor = sources[0];
-      fromRect = { ...anchor.rect };
-      fromCam = { ...anchor.cam };
+      usedPrev.add(anchor.key);
+      fromRect = { ...anchor.pane.rect };
+      fromCam = { ...anchor.pane.cam };
+      const elapsed = Math.min(SPLIT_TRANSITION_DURATION, stepDt);
       for (let si = 1; si < sources.length; si++) {
         const s = sources[si];
-        const elapsed = Math.min(SPLIT_TRANSITION_DURATION, stepDt);
-        if (elapsed >= SPLIT_TRANSITION_DURATION) continue;
-        nextClosing.push({
-          key: `close:${key}:${s.ids.join(",")}`,
-          ids: [...s.ids],
-          rect: { ...s.rect },
-          cam: { ...s.cam },
-          targetPose: { ...targetPose },
-          elapsed,
-        });
+        usedPrev.add(s.key);
+        addClosing(s.key, s.pane, targetPose, elapsed);
       }
     }
     let tweening = !emitRectsEqual(fromRect, targetRect);
@@ -513,6 +628,31 @@ export function updateSplitView(
     });
   }
 
+  // Previous panes whose penguins no longer own a camera (downed local retired after the
+  // grace period) stay behind as closing backdrops that the survivors wipe away smoothly.
+  for (const [prevKey, pane] of prev) {
+    if (usedPrev.has(prevKey)) continue;
+    let nearestPose: CameraPose | null = null;
+    let bestDist = Infinity;
+    const pcx = pane.rect.x + pane.rect.w / 2;
+    const pcy = pane.rect.y + pane.rect.h / 2;
+    for (const leaf of leafInfo) {
+      const lcx = leaf.rect.x + leaf.rect.w / 2;
+      const lcy = leaf.rect.y + leaf.rect.h / 2;
+      const d = (pcx - lcx) * (pcx - lcx) + (pcy - lcy) * (pcy - lcy);
+      if (d < bestDist) {
+        bestDist = d;
+        nearestPose = leaf.pose;
+      }
+    }
+    addClosing(
+      prevKey,
+      pane,
+      nearestPose ?? { x: pane.cam.x, y: pane.cam.y, zoom: pane.cam.zoom },
+      Math.min(SPLIT_TRANSITION_DURATION, stepDt),
+    );
+  }
+
   state.panes = next;
   state.closing = nextClosing;
   const result: SplitPane[] = [];
@@ -525,10 +665,9 @@ export function updateSplitView(
       closing: true,
     });
   }
-  for (const leaf of leaves) {
-    const key = keyOf(leaf.ids);
-    const rt = next.get(key)!;
-    result.push({ key, ids: [...rt.ids], rect: { ...rt.rect }, cam: rt.cam });
+  for (const leaf of leafInfo) {
+    const rt = next.get(leaf.key)!;
+    result.push({ key: leaf.key, ids: [...rt.ids], rect: { ...rt.rect }, cam: rt.cam });
   }
   return result;
 }

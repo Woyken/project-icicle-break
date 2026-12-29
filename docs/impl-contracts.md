@@ -291,7 +291,9 @@ export function createPixiStage(host: HTMLElement): PixiStage;
   recursively along the dominant axis at the largest gap until each cluster fits 0.6 of its
   allocated pane (equal shares by leaf count); sibling clusters merge when the combined group
   fits 0.6; pane rects/cameras animate over 0.35 s ease-out. Each pane renders the shared world
-  with its own camera and indicators. Interior: fit the 16×11 room, static centre. Collapse:
+  with its own camera and indicators. Downed / frozen-solid locals keep their own pane for a
+  2.5 s grace period, then merge smoothly into the living teammates' panes with an edge
+  indicator; reviving restores normal split behavior. Interior: fit the 16×11 room, static centre. Collapse:
   look at the collapsing igloo. Boss: keep the arena readable, centred between arena centre and
   local centroid.
 - Layers/requirements: snow ground tiles (visible pool), ground decals/decorations/entry ring,

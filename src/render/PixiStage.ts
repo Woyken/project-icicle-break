@@ -3542,12 +3542,36 @@ export function createPixiStage(host: HTMLElement): PixiStage {
   ): void {
     let used = 0;
     const pulse = 1 + 0.07 * Math.sin(animTime * TAU * 2);
+    const activePanes = panes.filter((p) => !p.closing);
+    const covered = new Set<number>();
+    for (const pane of activePanes) for (const id of pane.ids) covered.add(id);
+    // Downed / frozen locals whose camera was retired are not in any pane's cluster; pin
+    // their edge indicator onto the nearest living teammate's pane instead.
+    const homePane = new Map<number, string>();
+    if (activePanes.length > 0) {
+      for (const p of state.penguins) {
+        if (!localSet.has(p.id) || covered.has(p.id)) continue;
+        const world = groundToScreen(p.x, p.y);
+        let bestKey = activePanes[0].key;
+        let bestDist = Infinity;
+        for (const pane of activePanes) {
+          const dx = world.x - pane.cam.x;
+          const dy = world.y - pane.cam.y;
+          const d = dx * dx + dy * dy;
+          if (d < bestDist) {
+            bestDist = d;
+            bestKey = pane.key;
+          }
+        }
+        homePane.set(p.id, bestKey);
+      }
+    }
     // Each pane has its own camera and edge clipping for the local penguins it contains.
-    for (const pane of panes) {
-      if (pane.closing) continue;
+    for (const pane of activePanes) {
       const paneIds = new Set(pane.ids);
       for (const p of state.penguins) {
-        if (!localSet.has(p.id) || !paneIds.has(p.id)) continue;
+        if (!localSet.has(p.id)) continue;
+        if (!paneIds.has(p.id) && homePane.get(p.id) !== pane.key) continue;
         const ind = teammateIndicator(p, pane.cam, pane.rect.w, pane.rect.h);
         if (!ind.show) continue;
         const slot = sc.indicatorSlots[used];
@@ -5333,7 +5357,15 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     let panes: SplitPane[];
     let cam: CameraPose;
     if (splitEligible) {
-      panes = updateSplitView(splitView, locals, paneW, paneH, dt);
+      // Only normal / carrying penguins own a camera. Downed and frozen-solid locals keep
+      // theirs for a short grace period, then merge into the remaining alive panes.
+      const splitLocals = locals.map((p) => ({
+        id: p.id,
+        x: p.x,
+        y: p.y,
+        active: p.state === "normal" || p.state === "carrying",
+      }));
+      panes = updateSplitView(splitView, splitLocals, paneW, paneH, dt);
       if (panes.length === 0) {
         const fallback = desiredCamera(state, frame.localIds, paneW, paneH);
         panes = [
