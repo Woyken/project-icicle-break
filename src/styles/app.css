@@ -1244,9 +1244,10 @@ kbd {
 .party-penguin {
   position: relative;
   z-index: 1;
-  width: 52px;
-  height: 62px;
+  width: 64px;
+  height: 64px;
   object-fit: contain;
+  image-rendering: pixelated;
   filter: drop-shadow(0 2px 0 rgba(6, 10, 28, 0.6));
 }
 
@@ -1702,8 +1703,8 @@ kbd {
 .item-icon {
   display: grid;
   place-items: center;
-  width: 68px;
-  height: 68px;
+  width: 74px;
+  height: 74px;
   background: radial-gradient(85% 85% at 50% 32%, #263a86, #0a1030 86%);
   border: 3px solid var(--ink);
   border-radius: 6px;
@@ -1714,10 +1715,11 @@ kbd {
 }
 
 .item-icon-img {
-  width: 52px;
-  height: 52px;
+  width: 64px;
+  height: 64px;
   object-fit: contain;
-  filter: drop-shadow(0 3px 0 rgba(4, 7, 20, 0.55));
+  image-rendering: pixelated;
+  filter: drop-shadow(0 2px 0 rgba(4, 7, 20, 0.55));
 }
 
 .item-icon-img.sprite-fallback {
@@ -2554,9 +2556,10 @@ kbd {
 
 .results-penguin {
   position: relative;
-  width: 82px;
-  height: 94px;
+  width: 64px;
+  height: 64px;
   object-fit: contain;
+  image-rendering: pixelated;
   filter: drop-shadow(0 4px 0 rgba(6, 10, 28, 0.6));
   animation: mascot-bob 1.5s steps(2, end) infinite alternate;
 }
@@ -3103,8 +3106,8 @@ kbd {
   }
 
   .party-penguin {
-    width: 36px;
-    height: 42px;
+    width: 32px;
+    height: 32px;
   }
 
   .party-penguin.sprite-fallback {
@@ -3287,13 +3290,13 @@ kbd {
   }
 
   .item-icon {
-    width: 46px;
-    height: 46px;
+    width: 44px;
+    height: 44px;
   }
 
   .item-icon-img {
-    width: 36px;
-    height: 36px;
+    width: 32px;
+    height: 32px;
   }
 
   .item-icon-img.sprite-fallback {
@@ -3466,8 +3469,8 @@ kbd {
   }
 
   .results-penguin {
-    width: 54px;
-    height: 62px;
+    width: 32px;
+    height: 32px;
   }
 
   .results-crown {

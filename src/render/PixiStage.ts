@@ -154,27 +154,28 @@ const SNOW_WHITE = 0xeaf3ff;
 const SNOW_BLUE = 0xbfe4ff;
 
 // Blue-hour night grading for the field/boss ground (the interior keeps its own cosy palette).
-/** Multiply overlay applied to the snow tiles only (below decorations, props and aurora). */
-const NIGHT_MULTIPLY_TINT = 0xaeb9f2;
-/** Snow base under the tiles: colour-matched to the night-graded snow tiles so any area
+/** Fable palette: tiles already carry the blue-hour snow colours, so only a whisper of
+ * cool grading is applied here (keeps the approved pastel periwinkle snowfield bright). */
+const NIGHT_MULTIPLY_TINT = 0xf0f2ff;
+/** Snow base under the tiles: colour-matched to the Fable snow tiles so any area
  * beyond the pooled tile budget (very wide multi-local zoom-out) reads as smooth snow. */
-const FIELD_GROUND_BASE_TINT = 0x7f92e6;
-/** Per-variant cool blue-violet tints for tile_snow_0..3 (kept close so no checkerboard). */
-const SNOW_TILE_TINTS = [0x98a6ea, 0x9dabee, 0x94a2e6, 0xa1afef] as const;
-/** Cool icy tints for tile_ice_0..1 (slightly brighter/cyan than the moonlit snow). */
-const ICE_TILE_TINTS = [0xc4ecff, 0xb8e2ff] as const;
-const DECO_TINT = 0xa9b6ee;
-const DECO_TINT_FOOTPRINTS = 0x93a3e0;
+const FIELD_GROUND_BASE_TINT = 0xa2b5e6;
+/** Per-variant tints kept almost neutral so the hand-authored tile variants do not checker. */
+const SNOW_TILE_TINTS = [0xffffff, 0xfafbff, 0xffffff, 0xf7f9ff] as const;
+/** Cool icy tints for tile_ice_0..1 (slightly brighter/cyan than the snow). */
+const ICE_TILE_TINTS = [0xffffff, 0xf4fbff] as const;
+const DECO_TINT = 0xffffff;
+const DECO_TINT_FOOTPRINTS = 0x9fb2e4;
 
-const ITEM_BASE_SCALE = 0.82;
-const ITEM_PICKUP_SCALE = 0.42;
-const ITEM_BOB_HEIGHT = 10;
+const ITEM_BASE_SCALE = 1.0;
+const ITEM_PICKUP_SCALE = 0.45;
+const ITEM_BOB_HEIGHT = 8;
 /** Ground-x separation (tiles) between items spawned on the exact same spot (chest pairs). */
 const ITEM_TWIN_SEPARATION_X = 1.125;
 /** Pooled tile budget: covers the full pane down to ~0.55x zoom on 1280×720 (e.g. two local
  * penguins ~60 tiles apart). Beyond that the colour-matched snow base takes over. */
 const MAX_FIELD_TILES = 4608;
-const TILE_OVERLAP_SCALE = 1.07;
+const TILE_OVERLAP_SCALE = 1.08;
 const WALK_MEMORY = 0.14;
 /** Collapse progress (1 - timer/2.2) at which the intact igloo visibly shatters to wreck. */
 const COLLAPSE_SHATTER_PROGRESS = 0.55;
@@ -187,12 +188,12 @@ const PROJ_TEXTURE: Record<ProjectileKind, string> = {
   frostball: "proj_frostball",
 };
 const PROJ_HEIGHT: Record<ProjectileKind, number> = {
-  snowball: 18,
-  icicle: 18,
-  shard: 18,
-  slush: 15,
-  fish: 20,
-  frostball: 26,
+  snowball: 10,
+  icicle: 10,
+  shard: 10,
+  slush: 8,
+  fish: 12,
+  frostball: 14,
 };
 const PROJ_GLOW: Record<ProjectileKind, number> = {
   snowball: 0xbfe4ff,
@@ -917,12 +918,12 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     bossRoot.visible = false;
     const bossShadow = new Sprite(store.shadow);
     bossShadow.anchor.set(0.5, 0.5);
-    bossShadow.position.set(0, 4);
-    bossShadow.scale.set(4.2, 1.9);
+    bossShadow.position.set(0, 3);
+    bossShadow.scale.set(2.4, 1.1);
     const bossGlow = new Sprite(store.glow);
     bossGlow.anchor.set(0.5, 0.5);
-    bossGlow.position.set(0, -48);
-    bossGlow.scale.set(3.7, 2.1);
+    bossGlow.position.set(0, -32);
+    bossGlow.scale.set(2.2, 1.25);
     bossGlow.blendMode = "add";
     bossGlow.tint = 0x7fd8ff;
     bossGlow.alpha = 0.24;
@@ -930,8 +931,8 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     applyKey(bossBody, "boss_0");
     const bossChill = new Sprite(store.snowflake);
     bossChill.anchor.set(0.5, 0.5);
-    bossChill.position.set(58, -138);
-    bossChill.scale.set(1.6);
+    bossChill.position.set(34, -82);
+    bossChill.scale.set(0.95);
     bossChill.tint = 0x9fe8ff;
     bossChill.visible = false;
     bossRoot.addChild(bossShadow, bossGlow, bossBody, bossChill);
@@ -1049,7 +1050,7 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     const shadow = new Sprite(store.shadow);
     shadow.anchor.set(0.5, 0.5);
     shadow.position.set(0, 2);
-    shadow.scale.set(o.radius * 1.7, o.radius * 0.95);
+    shadow.scale.set(o.radius * 1.15, o.radius * 0.68);
     shadow.alpha = 0.82;
     c.addChild(shadow);
     const key =
@@ -1109,11 +1110,11 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     });
     for (const sh of l.shelters) {
       const p = groundToScreen(sh.x, sh.y);
-      addFlickerGlow(sc, sc.decoLayer, 0xffd08a, 0.27, 0.06, p.x, p.y - 4, 2.4, 1.3, 0.8, sh.x);
+      addFlickerGlow(sc, sc.decoLayer, 0xffd08a, 0.27, 0.06, p.x, p.y - 4, 1.6, 0.9, 0.8, sh.x);
     }
     {
       const ig = groundToScreen(l.igloo.x, l.igloo.y);
-      addFlickerGlow(sc, sc.decoLayer, 0xffe0b0, 0.3, 0.05, ig.x, ig.y - 26, 3.3, 2.0, 0.9, 0.7);
+      addFlickerGlow(sc, sc.decoLayer, 0xffe0b0, 0.3, 0.05, ig.x, ig.y - 18, 2.2, 1.35, 0.9, 0.7);
     }
 
     // Entry ring at the igloo door (warm ↔ teal pulse) during field legs.
@@ -1124,7 +1125,7 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       glow.blendMode = "add";
       glow.tint = TEAL;
       glow.position.set(dp.x, dp.y);
-      glow.scale.set(2.2, 1.05);
+      glow.scale.set(1.7, 0.85);
       glow.alpha = 0.3;
       // Drawn above props so the doorway zone stays readable even when the igloo dome
       // overlaps it from this camera angle.
@@ -1148,15 +1149,15 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       const shadow = new Sprite(store.shadow);
       shadow.anchor.set(0.5, 0.5);
       shadow.position.set(0, 2);
-      shadow.scale.set(3.6, 1.55);
+      shadow.scale.set(2.3, 1.0);
       shadow.alpha = 0.8;
       c.addChild(shadow);
       const glow = new Sprite(store.glow);
       glow.anchor.set(0.5, 0.5);
       glow.blendMode = "add";
       glow.tint = 0xffd9a0;
-      glow.position.set(0, -30);
-      glow.scale.set(1.5, 0.95);
+      glow.position.set(0, -20);
+      glow.scale.set(1.0, 0.65);
       glow.alpha = 0.2;
       c.addChild(glow);
       const sp = new Sprite(tex("shelter"));
@@ -1174,7 +1175,7 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       const shadow = new Sprite(store.shadow);
       shadow.anchor.set(0.5, 0.5);
       shadow.position.set(0, 2);
-      shadow.scale.set(4.4, 1.8);
+      shadow.scale.set(2.8, 1.15);
       shadow.alpha = 0.7;
       c.addChild(shadow);
       const sp = new Sprite(tex("igloo_wreck"));
@@ -1186,8 +1187,8 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       const c = new Container();
       const shadow = new Sprite(store.shadow);
       shadow.anchor.set(0.5, 0.5);
-      shadow.position.set(0, 4);
-      shadow.scale.set(5.2, 2.1);
+      shadow.position.set(0, 3);
+      shadow.scale.set(3.2, 1.3);
       shadow.alpha = 0.85;
       c.addChild(shadow);
       const igloo = new Sprite(tex("igloo"));
@@ -1197,8 +1198,8 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       // zone (layout.door) is marked separately by the pulsing entry ring.
       const door = new Sprite(tex("igloo_door"));
       applyKey(door, "igloo_door");
-      door.position.set(0, 2);
-      door.scale.set(0.95);
+      door.position.set(0, 0);
+      door.scale.set(1);
       c.addChild(door);
       // Wreck sprite (hidden until the collapse shatter): same sprite & anchor as the wreck
       // rendered from state.wrecks on the next field leg, so the hand-off is spatially exact.
@@ -1225,14 +1226,14 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     glow.anchor.set(0.5, 0.5);
     glow.blendMode = "add";
     glow.tint = 0xffa64a;
-    glow.position.set(0, -16);
-    glow.scale.set(1.55, 1.05);
+    glow.position.set(0, -10);
+    glow.scale.set(1.05, 0.72);
     glow.alpha = 0.55;
     c.addChild(glow);
     const shadow = new Sprite(store.shadow);
     shadow.anchor.set(0.5, 0.5);
     shadow.position.set(0, 2);
-    shadow.scale.set(1.5, 0.8);
+    shadow.scale.set(0.9, 0.5);
     shadow.alpha = 0.75;
     c.addChild(shadow);
     const sp = new Sprite(tex(FIRE_KEYS[0] ?? "fire_0"));
@@ -1600,7 +1601,7 @@ export function createPixiStage(host: HTMLElement): PixiStage {
         0.56 +
         0.13 * Math.sin(animTime * 11 + f.phase) +
         0.06 * Math.sin(animTime * 17 + f.phase * 2);
-      f.glow.scale.set(1.5 + 0.08 * Math.sin(animTime * 8 + f.phase), 1.02);
+      f.glow.scale.set(1.0 + 0.06 * Math.sin(animTime * 8 + f.phase), 0.7);
     }
     for (const fl of sc.flickerGlows) {
       const wobble =
@@ -1709,10 +1710,10 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       const tint = mixColor(FIRE, 0x7ff5e6, pulse);
       sc.entryRing.tint = tint;
       sc.entryRing.alpha = 0.72 + 0.22 * pulse;
-      sc.entryRing.scale.set(1.12 + 0.06 * pulse, 1.08 + 0.06 * pulse);
+      sc.entryRing.scale.set(0.96 + 0.05 * pulse, 0.94 + 0.05 * pulse);
       sc.entryGlow.tint = tint;
       sc.entryGlow.alpha = 0.22 + 0.2 * pulse;
-      sc.entryGlow.scale.set(2.1 + 0.25 * pulse, 1.0 + 0.1 * pulse);
+      sc.entryGlow.scale.set(1.7 + 0.2 * pulse, 0.85 + 0.08 * pulse);
     }
     if (mode === "collapse" && sc.iglooRoot) {
       const k = collapseProgress(state.collapseTimer, COLLAPSE_TIME);
@@ -1761,8 +1762,8 @@ export function createPixiStage(host: HTMLElement): PixiStage {
         if (!f) break;
         const p = groundToScreen(f.x, f.y);
         sc.particles.emit({
-          x: p.x - 7 + fxRng() * 14,
-          y: p.y - 22 - fxRng() * 10,
+          x: p.x - 5 + fxRng() * 10,
+          y: p.y - 14 - fxRng() * 7,
           count: 1,
           colors: [FIRE, FIRE_DEEP, GOLD],
           speedMin: 20,
@@ -1782,7 +1783,7 @@ export function createPixiStage(host: HTMLElement): PixiStage {
         if (fxRng() < 0.38) {
           sc.particles.emit({
             x: p.x,
-            y: p.y - 40,
+            y: p.y - 26,
             count: 1,
             colors: [0x8f9fc8, 0xa8b6dc],
             speedMin: 10,
@@ -1810,8 +1811,8 @@ export function createPixiStage(host: HTMLElement): PixiStage {
         sc.iglooTimer = 0.42;
         const ig = groundToScreen(state.layout.igloo.x, state.layout.igloo.y);
         sc.particles.emit({
-          x: ig.x + 14,
-          y: ig.y - 104,
+          x: ig.x + 10,
+          y: ig.y - 74,
           count: 1,
           colors: [0xb8c6ea, 0xd2dcf5],
           speedMin: 10,
@@ -1880,28 +1881,28 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     shake = Math.max(shake, 0.34);
     sc.rings.emit({
       x: p.x,
-      y: p.y - 10,
+      y: p.y - 8,
       color: SNOW_WHITE,
-      r0: 26,
-      r1: 250,
+      r0: 20,
+      r1: 170,
       life: 0.6,
-      width: 6,
+      width: 5,
       alpha: 0.85,
       fill: 0.08,
     });
     sc.rings.emit({
       x: p.x,
-      y: p.y - 10,
+      y: p.y - 8,
       color: 0xbfefff,
-      r0: 10,
-      r1: 170,
+      r0: 8,
+      r1: 110,
       life: 0.45,
-      width: 4,
+      width: 3,
       alpha: 0.8,
     });
     sc.particles.emit({
       x: p.x,
-      y: p.y - 44,
+      y: p.y - 34,
       count: 30,
       colors: [SNOW_WHITE, SNOW_BLUE, 0x8ea6dc, ICE, 0xffffff],
       speedMin: 80,
@@ -1918,7 +1919,7 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     });
     sc.particles.emit({
       x: p.x,
-      y: p.y - 40,
+      y: p.y - 32,
       count: 20,
       colors: [SNOW_WHITE, 0xffffff, SNOW_BLUE],
       speedMin: 50,
@@ -1936,7 +1937,7 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     });
     sc.particles.emit({
       x: p.x,
-      y: p.y - 50,
+      y: p.y - 36,
       count: 10,
       colors: [0xffffff, 0xbfefff, GOLD],
       speedMin: 70,
@@ -1962,8 +1963,8 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       sc.collapseDebrisTimer += 0.07 - 0.03 * progress;
       const count = 1 + Math.floor(progress * 2.5);
       sc.particles.emit({
-        x: p.x + (fxRng() - 0.5) * 110,
-        y: p.y - 36 - fxRng() * 70,
+        x: p.x + (fxRng() - 0.5) * 78,
+        y: p.y - 28 - fxRng() * 48,
         count,
         colors: [SNOW_WHITE, SNOW_BLUE, 0x8ea6dc, ICE],
         speedMin: 70,
@@ -1980,8 +1981,8 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       });
       if (fxRng() < 0.6) {
         sc.particles.emit({
-          x: p.x + (fxRng() - 0.5) * 120,
-          y: p.y - 30 - fxRng() * 40,
+          x: p.x + (fxRng() - 0.5) * 84,
+          y: p.y - 24 - fxRng() * 30,
           count: 2,
           colors: [SNOW_WHITE, 0xdbe7ff],
           speedMin: 40,
@@ -2014,44 +2015,44 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     halo.position.set(0, 2);
     halo.tint = 0x9fe8ff;
     halo.blendMode = "add";
-    halo.scale.set(0.72, 0.62);
+    halo.scale.set(0.42, 0.38);
     halo.alpha = 0;
     halo.visible = false;
     const shadow = new Sprite(store.shadow);
     shadow.anchor.set(0.5, 0.5);
     shadow.position.set(0, 1);
-    shadow.scale.set(1.22, 0.86);
+    shadow.scale.set(0.62, 0.55);
     shadow.alpha = 0.85;
     const ring = new Sprite(store.ring);
     ring.anchor.set(0.5, 0.5);
     ring.position.set(0, 2);
     ring.tint = accent;
     ring.alpha = 0.55;
-    ring.scale.set(0.88);
+    ring.scale.set(0.38);
 
     // Ice crystals at the feet, drawn once and scaled/alpha'd continuously by cold tier.
     const crystals = new Container();
     {
       const cg = new Graphics();
       const shards: readonly (readonly [number, number, number, number, number])[] = [
-        // x, y, width, height, lean
-        [-29, 2, 9, 25, -4],
-        [-21, 7, 6, 15, 2],
-        [23, 3, 9, 27, 3],
-        [31, 8, 6, 15, -2],
-        [-11, 10, 6, 11, -1],
-        [7, 11, 6, 12, 1],
-        [-17, 12, 5, 9, -1],
-        [16, 12, 5, 9, 1],
+        // x, y, width, height, lean (scaled to the 32px Fable penguin)
+        [-13, 2, 4, 11, -2],
+        [-9, 4, 3, 7, 1],
+        [10, 2, 4, 12, 1],
+        [14, 4, 3, 7, -1],
+        [-5, 5, 3, 5, -1],
+        [3, 5, 3, 5, 1],
+        [-8, 6, 2, 4, -1],
+        [7, 6, 2, 4, 1],
       ];
       for (const [x, y, w, h, lean] of shards) {
-        cg.ellipse(x, y + 1, w * 2.0, 3.4).fill({ color: 0xcfe6ff, alpha: 0.34 });
+        cg.ellipse(x, y + 1, w * 2.0, 2.0).fill({ color: 0xcfe6ff, alpha: 0.34 });
         cg.poly([x - w / 2, y, x + lean, y - h, x + w / 2, y])
           .fill({ color: 0xaeeeff, alpha: 0.97 })
-          .stroke({ width: 1.6, color: 0x153470, alpha: 0.9 });
+          .stroke({ width: 1.0, color: 0x153470, alpha: 0.9 });
         cg.moveTo(x + lean * 0.3, y - h * 0.2)
           .lineTo(x + lean * 0.85, y - h * 0.82)
-          .stroke({ width: 1.7, color: 0xffffff, alpha: 0.92 });
+          .stroke({ width: 1.0, color: 0xffffff, alpha: 0.92 });
       }
       crystals.addChild(cg);
     }
@@ -2075,10 +2076,10 @@ export function createPixiStage(host: HTMLElement): PixiStage {
 
     const marker = new Graphics();
     marker
-      .poly([-5, -5, 5, -5, 0, 4])
+      .poly([-3, -3, 3, -3, 0, 2])
       .fill({ color: accent })
-      .stroke({ width: 2, color: INK, alpha: 0.9 });
-    marker.position.set(0, -100);
+      .stroke({ width: 1.4, color: INK, alpha: 0.9 });
+    marker.position.set(0, -44);
     marker.visible = false;
 
     const thaw = new Graphics();
@@ -2097,7 +2098,7 @@ export function createPixiStage(host: HTMLElement): PixiStage {
         letterSpacing: 0.4,
       },
     });
-    label.position.set(0, -84);
+    label.position.set(0, -40);
 
     // Wind-blown scarf tails (redrawn each frame behind the body when wind is active).
     const scarf = new Graphics();
@@ -2187,10 +2188,10 @@ export function createPixiStage(host: HTMLElement): PixiStage {
               : carrierFace > 0.18
                 ? 1
                 : (sc.penguinViews.get(carrier.id)?.flip ?? 1);
-          px = cs.x - carrierFlip * 27;
-          py = cs.y - 31;
+          px = cs.x - carrierFlip * 12;
+          py = cs.y - 13;
           depth = carrier.x + carrier.y - 0.05;
-          scale = 0.9;
+          scale = 0.85;
         } else {
           py -= 10;
         }
@@ -2292,12 +2293,13 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       view.shadow.visible = !carried;
       view.ring.tint = view.accent;
       view.ring.alpha = isLocal ? 0.82 : 0.4;
-      view.ring.scale.set(isLocal ? 0.9 + 0.05 * Math.sin(animTime * 4 + p.id) : 0.8);
+      view.ring.scale.set(isLocal ? 0.4 + 0.025 * Math.sin(animTime * 4 + p.id) : 0.34);
       view.shadow.alpha = 0.85;
 
       // Local player arrow marker.
       view.marker.visible = isLocal && !carried;
-      if (isLocal && !carried) view.marker.position.set(0, -99 + Math.sin(animTime * 5 + p.id) * 2);
+      if (isLocal && !carried)
+        view.marker.position.set(0, -44 + Math.sin(animTime * 5 + p.id) * 1.2);
 
       // Thaw progress arc around downed penguins.
       if (stage === "downed" && p.thawProgress > 0.01) {
@@ -2358,7 +2360,7 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       if (view.halo.visible) {
         const pulse = 0.72 + 0.28 * Math.sin(animTime * 3.1 + p.id * 1.7);
         view.halo.alpha = haloAlpha * pulse * rootAlpha;
-        const hs = 0.68 + 0.05 * Math.sin(animTime * 3.1 + p.id * 1.7);
+        const hs = 0.38 + 0.03 * Math.sin(animTime * 3.1 + p.id * 1.7);
         view.halo.scale.set(hs, hs * 0.86);
       }
 
@@ -2371,17 +2373,17 @@ export function createPixiStage(host: HTMLElement): PixiStage {
         g.visible = true;
         g.alpha = clamp(0.55 + 0.25 * storm01, 0, 0.85) * rootAlpha;
         // Long enough to clear the body silhouette in every wind direction (incl. straight up).
-        const tailLen = clamp(26 + windMag * 0.075, 30, 58);
-        const neckX = view.flip * 9;
-        const neckY = -50;
+        const tailLen = clamp(12 + windMag * 0.03, 12, 24);
+        const neckX = view.flip * 4;
+        const neckY = -19;
         const perpX = -windUy;
         const perpY = windUx;
         const ribbonColor = mixColor(view.accent, 0xf2f7ff, 0.45);
-        const droopScale = 2.6 * (1 - clamp(-windUy, 0, 1) * 0.8);
+        const droopScale = 1.2 * (1 - clamp(-windUy, 0, 1) * 0.8);
         g.clear();
         for (let k = 0; k < 2; k++) {
-          const startX = neckX + (k === 0 ? -3 : 4);
-          const startY = neckY + (k === 0 ? 0 : -5);
+          const startX = neckX + (k === 0 ? -1.5 : 2);
+          const startY = neckY + (k === 0 ? 0 : -2);
           const segs = 7;
           const pts: number[] = [];
           for (let i = 0; i <= segs; i++) {
@@ -2389,7 +2391,7 @@ export function createPixiStage(host: HTMLElement): PixiStage {
             const env = Math.sin(Math.min(1, f * 1.35) * Math.PI * 0.5);
             const wave =
               Math.sin(animTime * (7.5 + k * 1.6) + f * 5.4 - p.id * 1.3 + k * 1.1) *
-              (1.5 + 4.4 * f) *
+              (0.6 + 1.8 * f) *
               env;
             pts.push(
               startX + windUx * tailLen * f + perpX * wave,
@@ -2397,20 +2399,20 @@ export function createPixiStage(host: HTMLElement): PixiStage {
             );
           }
           g.poly(pts, false).stroke({
-            width: 5.2,
+            width: 2.6,
             color: INK,
             alpha: 0.6,
             cap: "round",
             join: "round",
           });
           g.poly(pts, false).stroke({
-            width: 3.8,
+            width: 1.8,
             color: ribbonColor,
             cap: "round",
             join: "round",
           });
           g.poly(pts, false).stroke({
-            width: 1.4,
+            width: 0.8,
             color: 0xf7fbff,
             alpha: 0.85,
             cap: "round",
@@ -2464,8 +2466,8 @@ export function createPixiStage(host: HTMLElement): PixiStage {
           const dirX = faceScreenX;
           const dirY = (p.facingX + p.facingY) * 0.5;
           const len = Math.hypot(dirX, dirY) || 1;
-          const bx = px + (dirX / len) * 22;
-          const by = py - 54 + (dirY / len) * 9;
+          const bx = px + (dirX / len) * 10;
+          const by = py - 22 + (dirY / len) * 4;
           const tiny = stage === "chilly" || stage === "shiver";
           const blow = windActive && !carried;
           const breathSpeedMin = blow ? 24 + 14 * windNorm : 6;
@@ -2511,13 +2513,13 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     const shadow = new Sprite(store.shadow);
     shadow.anchor.set(0.5, 0.5);
     shadow.position.set(0, 1);
-    shadow.scale.set(0.85, 0.55);
+    shadow.scale.set(0.55, 0.38);
     shadow.alpha = 0.75;
     const glow = new Sprite(store.glow);
     glow.anchor.set(0.5, 0.5);
     glow.blendMode = "add";
-    glow.position.set(0, -6);
-    glow.scale.set(1.0, 0.65);
+    glow.position.set(0, -4);
+    glow.scale.set(0.65, 0.45);
     glow.visible = false;
     const body = new Sprite(tex("flea_0"));
     applyKey(body, "flea_0");
@@ -2525,14 +2527,14 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     orb.anchor.set(0.5, 0.5);
     orb.blendMode = "add";
     orb.tint = 0xbfefff;
-    orb.position.set(0, -58);
-    orb.scale.set(0.55);
+    orb.position.set(0, -32);
+    orb.scale.set(0.4);
     orb.visible = false;
     const chill = new Sprite(store.snowflake);
     chill.anchor.set(0.5, 0.5);
     chill.tint = 0x9fe8ff;
-    chill.scale.set(0.85);
-    chill.position.set(16, -38);
+    chill.scale.set(0.55);
+    chill.position.set(10, -20);
     chill.visible = false;
     const hp = new Graphics();
     root.addChild(shadow, glow, body, orb, chill, hp);
@@ -2595,30 +2597,30 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       const clock = animTime + e.id * 0.41;
       let frameKey: string;
       let bobY = 0;
-      let topY = -38;
-      let hpY = -34;
+      let topY = -22;
+      let hpY = -20;
       let flip = v.flip;
-      let shadowW = 0.85;
+      let shadowW = 0.55;
       if (e.type === "flea") {
         frameKey = `flea_${Math.floor(clock * 7) % 2}`;
-        bobY = -Math.abs(Math.sin(clock * 8.5)) * 5;
-        topY = -30;
-        hpY = -36;
-        shadowW = 0.8;
+        bobY = -Math.abs(Math.sin(clock * 8.5)) * 3;
+        topY = -18;
+        hpY = -18;
+        shadowW = 0.55;
       } else if (e.type === "thief") {
         const grab = e.stealing || e.state === "flee";
         frameKey = grab
           ? `thief_grab_${Math.floor(clock * 11) % 2}`
           : `thief_${Math.floor(clock * 9) % 2}`;
-        topY = -52;
-        hpY = -60;
-        shadowW = 1.1;
+        topY = -30;
+        hpY = -36;
+        shadowW = 0.72;
       } else {
         frameKey = e.telegraph ? "shaman_cast" : `shaman_${Math.floor(clock * 2.5) % 2}`;
         bobY = Math.sin(animTime * 2.1 + e.id) * 1.3;
-        topY = -84;
-        hpY = -94;
-        shadowW = 1.15;
+        topY = -44;
+        hpY = -48;
+        shadowW = 0.7;
       }
       if (frameKey !== v.frameKey) {
         applyKey(v.body, frameKey);
@@ -2626,13 +2628,13 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       }
       v.body.position.set(0, bobY);
       v.body.scale.x = flip;
-      v.shadow.scale.set(shadowW, 0.55);
+      v.shadow.scale.set(shadowW, 0.38);
 
       const chilled = e.chillFactor > 0 && e.chillTimer > 0;
       v.body.tint = chilled ? 0xbfe4ff : 0xffffff;
       v.chill.visible = chilled;
       if (chilled) {
-        v.chill.position.set(flip * 15, topY + 6);
+        v.chill.position.set(flip * 8, topY + 4);
         v.chill.rotation = animTime * 1.4 + e.id;
       }
 
@@ -2642,13 +2644,13 @@ export function createPixiStage(host: HTMLElement): PixiStage {
         v.glow.tint = FIRE;
         v.glow.alpha = 0.5 + 0.22 * Math.sin(animTime * 8 + e.id);
         v.glow.position.set(0, -4);
-        v.glow.scale.set(1.25 + 0.08 * Math.sin(animTime * 6 + e.id), 0.8);
+        v.glow.scale.set(0.85 + 0.06 * Math.sin(animTime * 6 + e.id), 0.58);
       } else if (chilled) {
         v.glow.visible = true;
         v.glow.tint = 0x7fd8ff;
         v.glow.alpha = 0.26;
-        v.glow.position.set(0, -6);
-        v.glow.scale.set(0.95, 0.65);
+        v.glow.position.set(0, -4);
+        v.glow.scale.set(0.68, 0.45);
       } else if (v.glow.visible) {
         v.glow.visible = false;
       }
@@ -2656,19 +2658,19 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       // Shaman telegraph orb + cast ring.
       if (e.type === "shaman" && e.telegraph) {
         v.orb.visible = true;
-        v.orb.position.set(flip * -12, topY + 20);
+        v.orb.position.set(flip * -7, topY + 11);
         const pulse = 0.5 + 0.5 * Math.sin(animTime * 18 + e.id);
         v.orb.alpha = 0.65 + 0.3 * pulse;
-        v.orb.scale.set(0.45 + 0.14 * pulse);
+        v.orb.scale.set(0.3 + 0.1 * pulse);
         if (!v.wasTelegraph) {
           sc.rings.emit({
             x: screen.x,
             y: screen.y - 8,
             color: 0x9fe8ff,
-            r0: 16,
-            r1: 62,
+            r0: 10,
+            r1: 42,
             life: 0.5,
-            width: 3,
+            width: 2.4,
             alpha: 0.8,
           });
         }
@@ -2770,7 +2772,7 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     view.body.tint = chilled ? 0xb4dcff : 0xffffff;
     view.chill.visible = chilled;
     if (chilled) {
-      view.chill.position.set(view.flip * -62, -140);
+      view.chill.position.set(view.flip * -36, -84);
       view.chill.rotation = animTime * 1.2;
     }
 
@@ -2779,19 +2781,19 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     if (b.state === "roar") {
       view.glow.tint = 0x9fe8ff;
       view.glow.alpha = 0.34 + 0.1 * Math.sin(animTime * 9);
-      view.glow.scale.set(4.1, 2.3);
+      view.glow.scale.set(2.45, 1.38);
     } else if (telegraphing) {
       view.glow.tint = FIRE;
       view.glow.alpha = 0.28 + 0.1 * Math.sin(animTime * 20);
-      view.glow.scale.set(3.7, 2.1);
+      view.glow.scale.set(2.2, 1.25);
     } else if (chilled) {
       view.glow.tint = 0x7fd8ff;
       view.glow.alpha = 0.3;
-      view.glow.scale.set(3.7, 2.1);
+      view.glow.scale.set(2.2, 1.25);
     } else {
       view.glow.tint = 0x7fd8ff;
       view.glow.alpha = 0.2 + 0.04 * Math.sin(animTime * 2.2);
-      view.glow.scale.set(3.7, 2.1);
+      view.glow.scale.set(2.2, 1.25);
     }
 
     // Soft intro dust while erupting.
@@ -2800,8 +2802,8 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       if (sc.bossIntroTimer <= 0) {
         sc.bossIntroTimer = 0.055;
         sc.particles.emit({
-          x: screen.x + (fxRng() - 0.5) * 150,
-          y: screen.y - fxRng() * 40,
+          x: screen.x + (fxRng() - 0.5) * 85,
+          y: screen.y - fxRng() * 24,
           count: 2,
           colors: [SNOW_WHITE, SNOW_BLUE, 0x8ea6dc],
           speedMin: 60,
@@ -2833,7 +2835,7 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     glow.anchor.set(0.5, 0.5);
     glow.blendMode = "add";
     glow.position.set(0, -2);
-    glow.scale.set(0.8, 0.62);
+    glow.scale.set(0.52, 0.42);
     const ring = new Sprite(store.ring);
     ring.anchor.set(0.5, 0.5);
     ring.position.set(0, 0);
@@ -2844,7 +2846,7 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       .poly([-7, -7, 7, -7, 0, 4])
       .fill({ color: GOLD, alpha: 0.95 })
       .stroke({ width: 2, color: INK, alpha: 0.9 });
-    arrow.position.set(0, -48);
+    arrow.position.set(0, -30);
     arrow.visible = false;
     root.addChild(glow, ring, body, arrow);
     sc.propsLayer.addChild(root);
@@ -2858,17 +2860,17 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     glow.anchor.set(0.5, 0.5);
     glow.blendMode = "add";
     glow.tint = 0xffa64a;
-    glow.position.set(0, -14);
-    glow.scale.set(1.05, 0.85);
+    glow.position.set(0, -8);
+    glow.scale.set(0.68, 0.55);
     const ring = new Sprite(store.ring);
     ring.anchor.set(0.5, 0.5);
     ring.tint = FIRE;
     ring.position.set(0, 0);
-    ring.scale.set(0.42);
+    ring.scale.set(0.26);
     ring.alpha = 0.5;
     const body = new Sprite(tex("mote_0"));
     applyKey(body, "mote_0");
-    body.position.set(0, -16);
+    body.position.set(0, -10);
     root.addChild(glow, ring, body);
     sc.propsLayer.addChild(root);
     return { root, glow, ring, body, frameKey: "mote_0", seen: 0 };
@@ -2880,14 +2882,14 @@ export function createPixiStage(host: HTMLElement): PixiStage {
     const shadow = new Sprite(store.shadow);
     shadow.anchor.set(0.5, 0.5);
     shadow.position.set(0, 2);
-    shadow.scale.set(1.15, 0.62);
+    shadow.scale.set(0.8, 0.45);
     shadow.alpha = 0.8;
     const glow = new Sprite(store.glow);
     glow.anchor.set(0.5, 0.5);
     glow.blendMode = "add";
     glow.tint = GOLD;
-    glow.position.set(0, -14);
-    glow.scale.set(1.25, 0.85);
+    glow.position.set(0, -10);
+    glow.scale.set(0.86, 0.58);
     const body = new Sprite(tex("chest_closed"));
     applyKey(body, "chest_closed");
     root.addChild(shadow, glow, body);
@@ -2992,11 +2994,11 @@ export function createPixiStage(host: HTMLElement): PixiStage {
         0,
         1,
       );
-      v.glow.scale.set(0.58 + 0.06 * pulse + 0.18 * v.boost, 0.42 + 0.04 * pulse + 0.12 * v.boost);
+      v.glow.scale.set(0.42 + 0.05 * pulse + 0.14 * v.boost, 0.32 + 0.04 * pulse + 0.1 * v.boost);
 
       v.ring.tint = eligible ? GOLD : forLocal ? ownerAccent : setGlow;
       v.ring.position.set(0, 0);
-      v.ring.scale.set((forLocal ? 0.46 + 0.04 * pulse : 0.38) + 0.12 * v.boost);
+      v.ring.scale.set((forLocal ? 0.3 + 0.03 * pulse : 0.25) + 0.08 * v.boost);
       v.ring.alpha = clamp(
         (forLocal ? 0.5 + 0.3 * pulse : 0.22 + 0.06 * pulse) + 0.42 * v.boost,
         0,
@@ -3006,7 +3008,7 @@ export function createPixiStage(host: HTMLElement): PixiStage {
       v.arrow.visible = v.boost > 0.25;
       if (v.arrow.visible) {
         v.arrow.alpha = clamp((v.boost - 0.25) / 0.5, 0, 1);
-        v.arrow.position.set(0, -44 - 3 * Math.sin(animTime * 6 + item.id));
+        v.arrow.position.set(0, -28 - 2 * Math.sin(animTime * 6 + item.id));
       }
     }
     for (const [id, v] of sc.itemViews) {
@@ -3038,11 +3040,11 @@ export function createPixiStage(host: HTMLElement): PixiStage {
         v.frameKey = frameKey;
       }
       const bob = 3.5 * Math.sin(clock * 2.6);
-      v.body.position.set(0, -16 + bob);
-      v.glow.position.set(0, -14 + bob * 0.6);
+      v.body.position.set(0, -10 + bob);
+      v.glow.position.set(0, -8 + bob * 0.6);
       const pulse = 0.5 + 0.5 * Math.sin(animTime * 6 + m.id);
       v.glow.alpha = 0.5 + 0.22 * pulse;
-      v.glow.scale.set(0.95 + 0.12 * pulse, 0.8 + 0.1 * pulse);
+      v.glow.scale.set(0.62 + 0.08 * pulse, 0.5 + 0.06 * pulse);
       v.body.scale.set(1 + 0.06 * Math.sin(clock * 3.1));
       v.ring.alpha = 0.35 + 0.2 * pulse;
       const fade = m.ttl < 2 ? 0.3 + 0.7 * clamp(m.ttl / 2, 0, 1) : 1;
